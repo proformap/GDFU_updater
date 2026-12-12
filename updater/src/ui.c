@@ -40,7 +40,29 @@
  *
  * A board gets the one-button model by declaring an enabled
  * `zephyr,input-longpress` node; the codes are read from it, so they are
- * named once.
+ * named once. A board with a second key (the ThinkNode M1) gives it one of
+ * those two codes in its gpio-keys node.
+ *
+ * **E-paper** (a display reporting SCREEN_INFO_EPD: the ThinkNode M1's
+ * SSD1681). Every write there is a refresh: ~0.3-0.5 s partial, ~2 s full
+ * with a black/white flash, and partial refreshes leave ghosts. So on
+ * e-paper only, see push():
+ *
+ *   - a frame is sent only if it differs from the last one sent (a running
+ *     signature of what was drawn, not a copy of the buffer);
+ *   - a frame caused by a key goes at once; any other (a survey update,
+ *     progress, the clock) at most every EPD_AUTO_MS, so a run refreshes
+ *     every 2 s, not every 250 ms tick;
+ *   - a full refresh clears the ghosts: the first frame, the frame that
+ *     shows a run's result, and after EPD_PARTIALS partial ones (deferred
+ *     past key-driven frames, so a button press never costs a flash);
+ *   - it never blanks: it keeps its image unpowered, so the result of a run
+ *     stays readable on the bench.
+ *
+ * This thread is the only caller of the display, at the lowest application
+ * priority; a refresh blocks it (sleeping on the panel's BUSY line) and
+ * nothing else. The radio is on another SPI bus, and GDFU's threads never
+ * wait for this one.
  */
 
 #include <zephyr/kernel.h>
@@ -83,6 +105,12 @@ LOG_MODULE_REGISTER(ui, LOG_LEVEL_INF);
 #define TICK_IDLE_MS 1000
 /* Two presses of Left within this window stop a run: one is a slip. */
 #define STOP_ARM_MS  3000
+/* E-paper only: the least time between refreshes no key asked for, and
+ * how many partial refreshes before a full one clears the ghosts
+ * (Meshtastic's M1 build allows 10 fast refreshes in a row; this UI
+ * changes a few characters at a time, so more). */
+#define EPD_AUTO_MS  2000
+#define EPD_PARTIALS 30
 
 #define LONGPRESS_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(zephyr_input_longpress)
 #define ONE_BUTTON     DT_NODE_EXISTS(LONGPRESS_NODE)
@@ -159,12 +187,39 @@ INPUT_CALLBACK_DEFINE(NULL, on_input, NULL);
  * ui_thread(), from the display's own size. */
 static uint16_t s_x0, s_y0;
 
+/* E-paper: what the frame being drawn contains, as a running FNV-1a over
+ * every drawing call's arguments. Equal signatures, equal frames: every
+ * pixel ui.c sets goes through text(), textf(), invert_row() or the bar. */
+static bool s_epd;
+static uint32_t s_sig;
+
+static void sig_mix(const void *p, size_t n)
+{
+	const uint8_t *b = p;
+
+	for (size_t i = 0; i < n; i++) {
+		s_sig = (s_sig ^ b[i]) * 16777619u;
+	}
+}
+
+static void sig_int(int v)
+{
+	sig_mix(&v, sizeof(v));
+}
+
+static void draw_line(int row, const char *line)
+{
+	sig_int(row);
+	sig_mix(line, strlen(line) + 1);
+	cfb_print(disp, line, s_x0, s_y0 + row * ROW_H);
+}
+
 static void text(int row, const char *s)
 {
 	char line[COLS + 1];
 
 	snprintf(line, sizeof(line), "%s", s);
-	cfb_print(disp, line, s_x0, s_y0 + row * ROW_H);
+	draw_line(row, line);
 }
 
 static void textf(int row, const char *fmt, ...)
@@ -175,11 +230,12 @@ static void textf(int row, const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
-	cfb_print(disp, line, s_x0, s_y0 + row * ROW_H);
+	draw_line(row, line);
 }
 
 static void invert_row(int row)
 {
+	sig_int(-1 - row);
 	cfb_invert_area(disp, s_x0, s_y0 + row * ROW_H, COLS * 6, ROW_H);
 }
 
@@ -515,6 +571,7 @@ static void draw_run(const struct dfu_status_view *v)
 	struct cfb_position a = { x0, y0 }, b = { x0 + w - 1, y0 + h - 1 };
 
 	cfb_draw_rect(disp, &a, &b);
+	sig_int(-100 - (int)MIN(v->percent, 100u));
 	if (v->percent > 0) {
 		cfb_invert_area(disp, x0 + 1, y0 + 1,
 				(uint16_t)((w - 2) * MIN(v->percent, 100u) / 100u),
@@ -726,6 +783,48 @@ static void set_blank(bool on)
 	}
 }
 
+/* E-paper state for push(). */
+static uint32_t s_epd_sig;          /* signature of the frame on the panel */
+static bool s_epd_shown;            /* has any frame been sent */
+static int64_t s_epd_last;          /* when the last frame was sent */
+static int s_epd_partials;          /* partial refreshes since the last full */
+static bool s_epd_full_due = true;  /* the first frame is a full refresh */
+
+/* Send the frame just drawn. Anything but e-paper: always, as before. */
+static void push(bool by_key)
+{
+	if (!s_epd) {
+		cfb_framebuffer_finalize(disp);
+		return;
+	}
+	int64_t now = k_uptime_get();
+
+	if (s_epd_shown && s_sig == s_epd_sig) {
+		return;   /* nothing changed: no refresh */
+	}
+	if (!by_key && s_epd_shown && now - s_epd_last < EPD_AUTO_MS) {
+		return;   /* drawn again next tick, and sent once allowed */
+	}
+	bool full = s_epd_full_due || (!by_key && s_epd_partials >= EPD_PARTIALS);
+
+	if (full) {
+		/* The SSD16xx's full refresh: with blanking on, a write only
+		 * fills the controller's RAM; turning blanking off refreshes
+		 * the whole panel with the full waveform. */
+		display_blanking_on(disp);
+		cfb_framebuffer_finalize(disp);
+		display_blanking_off(disp);
+		s_epd_partials = 0;
+		s_epd_full_due = false;
+	} else {
+		cfb_framebuffer_finalize(disp);   /* partial refresh */
+		s_epd_partials++;
+	}
+	s_epd_sig = s_sig;
+	s_epd_shown = true;
+	s_epd_last = now;
+}
+
 static void ui_thread(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -733,8 +832,25 @@ static void ui_thread(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	if (!device_is_ready(disp)) {
+		/* A display marked zephyr,deferred-init (the ThinkNode M1's
+		 * e-paper, whose driver can wait on its BUSY line for ever) is
+		 * brought up here, where only this thread waits on it. */
+		LOG_INF("display: bringing up %s", disp->name);
+		int rc = device_init(disp);
+
+		if (rc != 0 && rc != -EALREADY) {
+			LOG_ERR("display init failed (%d)", rc);
+		}
+	}
+	if (!device_is_ready(disp)) {
 		LOG_ERR("display not ready — no on-device UI this boot");
 		return;
+	}
+	{
+		struct display_capabilities caps;
+
+		display_get_capabilities(disp, &caps);
+		s_epd = (caps.screen_info & SCREEN_INFO_EPD) != 0;
 	}
 	display_blanking_on(disp);   /* hide the controller's stale RAM */
 	if (cfb_framebuffer_init(disp)) {
@@ -749,13 +865,20 @@ static void ui_thread(void *a, void *b, void *c)
 		s_x0 = w > 128 ? (uint16_t)((w - 128) / 2) : 0;
 		s_y0 = h > 64 ? (uint16_t)((h - 64) / 2) : 0;
 	}
-	cfb_framebuffer_clear(disp, true);
-	display_blanking_off(disp);
+	if (s_epd) {
+		/* The driver cleared the panel at init (a full refresh), and
+		 * the first frame is another: clearing here would be a third. */
+		cfb_framebuffer_clear(disp, false);
+	} else {
+		cfb_framebuffer_clear(disp, true);
+		display_blanking_off(disp);
+	}
 	s_last_key = k_uptime_get();
 #if ONE_BUTTON
-	LOG_INF("display UI up: one button (tap = next, hold %d ms = select)", HOLD_MS);
+	LOG_INF("display UI up: one button (tap = next, hold %d ms = select)%s", HOLD_MS,
+		s_epd ? ", e-paper" : "");
 #else
-	LOG_INF("display UI up: joystick");
+	LOG_INF("display UI up: joystick%s", s_epd ? ", e-paper" : "");
 #endif
 
 	bool was_busy = false;
@@ -777,6 +900,10 @@ static void ui_thread(void *a, void *b, void *c)
 			if (busy) {
 				s_rate_t0 = 0;
 				enter_screen(S_RUN);
+			} else {
+				/* The result stays on an e-paper panel: give it a
+				 * clean one. */
+				s_epd_full_due = true;
 			}
 			was_busy = busy;
 		}
@@ -788,7 +915,7 @@ static void ui_thread(void *a, void *b, void *c)
 				on_key(code, &v);
 			}
 		}
-		if (!busy && CONFIG_APP_UI_BLANK_S > 0 &&
+		if (!busy && !s_epd && CONFIG_APP_UI_BLANK_S > 0 &&
 		    k_uptime_get() - s_last_key > CONFIG_APP_UI_BLANK_S * 1000LL) {
 			set_blank(true);
 		}
@@ -800,13 +927,15 @@ static void ui_thread(void *a, void *b, void *c)
 			poll_targets();
 		}
 		cfb_framebuffer_clear(disp, false);
+		s_sig = 2166136261u;
+		sig_int(s_screen);
 		switch (s_screen) {
 		case S_TARGETS: draw_targets(); break;
 		case S_FILES:   draw_files();   break;
 		case S_CONFIRM: draw_confirm(); break;
 		case S_RUN:     draw_run(&v);   break;
 		}
-		cfb_framebuffer_finalize(disp);
+		push(key);
 	}
 }
 

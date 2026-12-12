@@ -1,0 +1,51 @@
+/*
+ * Devicetree overlay for the MCUboot image on thinknode_m5 (Elecrow
+ * ThinkNode M5).
+ *
+ * Selected by updater/sysbuild/CMakeLists.txt. Same jobs as the other
+ * ESP32-S3 boards' (see mcuboot_heltec_wireless_stick_lite_v3.overlay for
+ * the long version): the application's partition table, MCUboot linked
+ * into boot_partition, and nothing that needs threads.
+ *
+ * The flash size (4 MB) needs no override here: the board's own dts states
+ * it, so both images' headers carry it.
+ */
+#include "../esp32s3_4mb_partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+/* MCUboot builds without threads. The SPI driver (spi_context's lock) does
+ * not compile there, and the I2C bus, the I/O expander on it and the
+ * e-paper have no business in a bootloader. The expander's hogs go with
+ * it: the bootloader leaves the peripheral rail as it finds it. */
+&lora0 {
+	status = "disabled";
+};
+
+&spi2 {
+	status = "disabled";
+};
+
+&epd {
+	status = "disabled";
+};
+
+&epd_dbi {
+	status = "disabled";
+};
+
+&spi3 {
+	status = "disabled";
+};
+
+&pca9557 {
+	status = "disabled";
+};
+
+&i2c1 {
+	status = "disabled";
+};

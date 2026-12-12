@@ -2,7 +2,7 @@ import { ref, computed, watch } from "../vue.js";
 import Icon from "./Icon.js";
 import { SerialLink } from "../lib/serial.js";
 import { EspRomLoader, enterDownloadMode, USB_JTAG_SERIAL, chipForBoard } from "../lib/esptool.js";
-import { NordicSerialDfu, touchReset, bootloaderFor, DFU_BAUD }
+import { NordicSerialDfu, touchReset, waitForNewPort, bootloaderFor, DFU_BAUD }
   from "../lib/nordic-dfu-serial.js";
 import { parseIntelHex, flatten, lowAddress, highAddress } from "../lib/intel-hex.js";
 import { fmtSize } from "../lib/format.js";
@@ -16,9 +16,12 @@ import { useFlashRun, fetchChecked, consoleTracer } from "../flash-run.js";
  * ESP32-S3 boards, through the chip's ROM loader). One component for both
  * because the shape is identical and only the protocol differs.
  *
- * The user puts the board into its bootloader (double-tap RESET, or the
- * 1200-baud touch), picks a port, and one button does fetch, check, write,
- * restart.
+ * The user picks a port and one button does fetch, check, write, restart.
+ * On the nRF52840 boards that port may be the running application's: the
+ * flasher probes for the bootloader and, when nothing answers, sends the
+ * 1200-baud touch and carries on with the bootloader's port. The first time,
+ * the browser has no permission for that new device, so the button turns
+ * into "Pick bootloader port" for one more click.
  *
  * The board is chosen, not detected: the browser tells us nothing about a
  * device until permission is granted for it. The image is then checked
@@ -42,6 +45,9 @@ export default {
     const { busy, error, lines, progress, log, guard, track } = useFlashRun();
     /* Empty until a run finishes; the sentence to show when one has. */
     const outcome = ref("");
+    /* Set when a touch restarted the board into a bootloader the browser may
+     * not hand over yet; the next click picks that port, and touches nothing. */
+    const pickBootloader = ref(false);
 
     const hex4 = (n) => "0x" + (n >>> 0).toString(16).padStart(4, "0");
 
@@ -72,6 +78,21 @@ export default {
       ? props.entry.parts.reduce((n, p) => n + (p.bytes ?? 0), 0)
       : props.entry.bytes ?? 0);
 
+    function traced(link) {
+      /*
+       * Off by default; `?trace` in the URL turns it on.
+       *
+       * Kept rather than deleted because it is what actually found the
+       * nRF52840 bug: three rounds of reading the bootloader's source
+       * narrowed it to the wrong cause twice, and one run with the frames
+       * visible settled it — the board acknowledged the init packet, which
+       * ruled out everything that happens before it. The bootloader is opaque
+       * when it fails, so the exchange is the only evidence there is.
+       */
+      if (traceRequested()) link.trace = consoleTracer(props.entry.usb);
+      return link;
+    }
+
     async function openPort() {
       const link = await SerialLink.request();
       /* A user who picked the wrong port gets a name for what they picked
@@ -85,24 +106,14 @@ export default {
           log("a USB-to-UART bridge — resetting the chip through DTR/RTS the classic way");
         }
       }
-      /*
-       * Off by default; `?trace` in the URL turns it on.
-       *
-       * Kept rather than deleted because it is what actually found the
-       * nRF52840 bug: three rounds of reading the bootloader's source
-       * narrowed it to the wrong cause twice, and one run with the frames
-       * visible settled it — the board acknowledged the init packet, which
-       * ruled out everything that happens before it. The bootloader is opaque
-       * when it fails, so the exchange is the only evidence there is.
-       */
-      if (traceRequested()) link.trace = consoleTracer(props.entry.usb);
+      traced(link);
       await link.open({ baudRate: DFU_BAUD });
       return link;
     }
 
     /* --- nRF52840: Nordic Legacy DFU through the Adafruit bootloader ---- */
 
-    async function flashNordic(link) {
+    async function flashNordic(held, retry) {
       const url = assetUrl(props.entry, props.entry.file);
       log(`fetching ${props.entry.tag ?? "newest"} (${props.entry.file})…`);
       const buf = await fetchChecked(url, props.entry.sha256, log);
@@ -143,14 +154,70 @@ export default {
       log(`${fmtSize(image.length)} spanning 0x${lo.toString(16)}..` +
           `0x${highAddress(chunks).toString(16)}`);
 
-      const dfu = new NordicSerialDfu(link, log, profile);
+      const dfu = await reachBootloader(held, profile, retry);
+      if (!dfu) {
+        pickBootloader.value = true;
+        log("the board is in its bootloader now, but the browser has not been " +
+            "allowed to use that port yet. Press “Pick bootloader port” " +
+            "and choose it; after this once it is remembered.", "warn");
+        return "The board restarted into its bootloader, which is a new USB " +
+               "device this browser has not been allowed to use yet. Press " +
+               "\u201cPick bootloader port\u201d and choose it; the browser " +
+               "remembers it after this once.";
+      }
       const onProgress = track("Writing");
       await dfu.flash(image, onProgress);
       log("bootloader accepted the image and is validating it", "ok");
       return "The board is restarting into the new firmware.";
     }
 
-    /* --- getting there without touching the board ----------------------- */
+    /* --- getting into the bootloader ----------------------------------- */
+
+    /*
+     * Probe the port; if no bootloader answers, the board is running its
+     * application, so touch it and take the bootloader's port. Returns the
+     * DFU session to flash with, or null when the browser will not hand the
+     * new port over and the user has to pick it. `held.link` is swapped for
+     * the new link so the caller's finally closes the right one.
+     */
+    async function reachBootloader(held, profile, retry) {
+      let dfu = new NordicSerialDfu(held.link, log, profile);
+      if (await dfu.probe()) {
+        log("bootloader answered", "ok");
+        return dfu;
+      }
+      if (retry) {
+        throw new Error(
+          "no bootloader answered on this port either. Double-tap RESET (the " +
+          "LED pulses slowly and a USB drive appears), then Flash newest and " +
+          "pick that port.");
+      }
+      log("no bootloader on this port — the board is running its firmware. " +
+          "Restarting it into the bootloader (1200-baud touch)…");
+      const old = held.link.port;
+      await held.link.close();
+      held.link = null;
+      const before = await navigator.serial.getPorts();
+      await touchReset(old);
+      const port = await waitForNewPort(before);
+      if (!port) return null;
+
+      const link = traced(new SerialLink(port));
+      await link.open({ baudRate: DFU_BAUD });
+      held.link = link;
+      const info = link.getInfo();
+      if (info.usbVendorId != null) {
+        log(`bootloader port ${hex4(info.usbVendorId)}:${hex4(info.usbProductId ?? 0)}`);
+      }
+      dfu = new NordicSerialDfu(link, log, profile);
+      if (!(await dfu.probe())) {
+        throw new Error(
+          "the board restarted, but nothing on its new port answers as a " +
+          "bootloader. Double-tap RESET, then Flash newest and pick that port.");
+      }
+      log("bootloader answered", "ok");
+      return dfu;
+    }
 
     /* --- ESP32-S3: the ROM loader --------------------------------------- */
 
@@ -193,52 +260,31 @@ export default {
              "back, tap RESET.";
     }
 
-    /*
-     * The touch resets the device, which re-enumerates USB and kills the
-     * port, so it cannot report success: say what was sent and what to look
-     * for.
-     */
-    async function reboot() {
-      outcome.value = "";
-      let link = null;
-      try {
-        await guard("rebooting", async () => {
-          link = await SerialLink.request();
-          /* Not opened through `link` at all: the touch *is* the open and
-           * close, at a rate nothing else uses. */
-          await touchReset(link.port);
-          outcome.value = "Asked the board to restart into its bootloader. If the " +
-                          "LED is pulsing, it worked — pick the port again to flash. " +
-                          "If nothing happened, double-tap RESET instead.";
-        });
-      } catch { /* reported */ } finally {
-        if (link) { try { await link.close(); } catch { /* already gone */ } }
-      }
-    }
-
     /* --- the button ----------------------------------------------------- */
 
     async function flash() {
       outcome.value = "";
-      let link = null;
+      const retry = pickBootloader.value;
+      pickBootloader.value = false;
+      const held = { link: null };
       try {
         await guard("flashing", async () => {
-          link = await openPort();
+          held.link = await openPort();
           outcome.value = props.entry.usb === "esptool"
-            ? await flashEsp(link)
-            : await flashNordic(link);
+            ? await flashEsp(held.link)
+            : await flashNordic(held, retry);
         });
       } catch { /* reported */ } finally {
         /* Always let the port go. The device is about to re-enumerate anyway,
          * and a port this tab still holds is one the next attempt cannot open
          * — which presents as "the board disappeared". */
-        if (link) { try { await link.close(); } catch { /* already gone */ } }
+        if (held.link) { try { await held.link.close(); } catch { /* already gone */ } }
       }
     }
 
     return {
       busy, error, lines, progress, outcome, flasher, ready, uf2Url,
-      fmtSize, payloadBytes, flash, reboot,
+      fmtSize, payloadBytes, flash, pickBootloader,
     };
   },
   template: /* html */ `
@@ -248,19 +294,9 @@ export default {
       <li v-for="(step, i) in flasher.prepare" :key="i">{{ step }}</li>
     </ol>
 
-    <!-- The software route to the same place. Offered second, because it
-         resets the device and cannot confirm that it worked — where the
-         buttons are something the user can see the result of. -->
-    <div class="flash-step" v-if="flasher.reboot">
-      <button class="small" :disabled="!ready" @click="reboot">
-        {{ busy === "rebooting" ? "Rebooting…" : flasher.reboot.label }}
-      </button>
-      <span class="flash-note">{{ flasher.reboot.note }}</span>
-    </div>
-
     <div class="flash-step">
       <button class="primary" :disabled="!ready" @click="flash">
-        <Icon name="bolt_boost" :size="18"/>{{ busy === "flashing" ? "Flashing…" : "Flash newest" }}
+        <Icon name="bolt_boost" :size="18"/>{{ busy === "flashing" ? "Flashing…" : pickBootloader ? "Pick bootloader port" : "Flash newest" }}
       </button>
       <span class="flash-note">
         <strong v-if="entry.version || entry.dfuVersion">v{{ entry.version || entry.dfuVersion }}</strong><template

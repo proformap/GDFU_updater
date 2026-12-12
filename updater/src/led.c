@@ -51,6 +51,13 @@
  * device with a dark LED: a silently unlit status indicator on a device that
  * is usually not in the room is indistinguishable from a device that is not
  * running.
+ *
+ * **The one exception is a board with no LED the MCU can drive** (the B&Q
+ * Station G2: its three LEDs show the power rails, wired to them, and the
+ * one GPIO MeshCore once tried, GPIO35, is an octal-PSRAM pad). Such a board
+ * says so in devicetree, `/ { zephyr,user { no-status-led; }; }`, declares no
+ * LED alias, and gets no LED thread; its display is the status indicator.
+ * Saying it out loud keeps the #error meaningful for every other board.
  */
 
 #include <zephyr/kernel.h>
@@ -69,11 +76,34 @@ LOG_MODULE_REGISTER(led, LOG_LEVEL_INF);
 		      DT_NODE_EXISTS(DT_ALIAS(green_led)) && \
 		      DT_NODE_EXISTS(DT_ALIAS(blue_led)))
 
-#if !LED_HAVE_RGB && !LED_HAVE_DUO && !DT_NODE_EXISTS(DT_ALIAS(status_led))
+#define LED_HAVE_MONO (!LED_HAVE_RGB && !LED_HAVE_DUO && \
+		       DT_NODE_EXISTS(DT_ALIAS(status_led)))
+
+/* No LED at all, declared rather than forgotten. See the header. */
+#define LED_NONE (!LED_HAVE_RGB && !LED_HAVE_DUO && !LED_HAVE_MONO && \
+		  DT_NODE_HAS_PROP(DT_PATH(zephyr_user), no_status_led))
+
+#if !LED_HAVE_RGB && !LED_HAVE_DUO && !LED_HAVE_MONO && !LED_NONE
 #error "This board supplies no LED aliases. Give the board overlay \
 red-led/green-led/blue-led (RGB), green-led/blue-led (two-colour), or \
-status-led (single LED)."
+status-led (single LED); or, if it has no LED the MCU can drive, say so \
+with zephyr,user { no-status-led; }."
 #endif
+
+static atomic_t s_state    = ATOMIC_INIT(LED_STATE_IDLE);
+static atomic_t s_progress = ATOMIC_INIT(0);
+
+#if LED_NONE
+
+void led_init(void)
+{
+	LOG_INF("no status LED on this board (zephyr,user no-status-led)");
+}
+
+void led_set_state(enum led_state s)  { atomic_set(&s_state, s); }
+void led_set_progress(uint8_t pct)     { atomic_set(&s_progress, pct); }
+
+#else /* !LED_NONE: everything below drives a real LED */
 
 #if LED_HAVE_RGB
 static const struct gpio_dt_spec s_blue  = GPIO_DT_SPEC_GET(DT_ALIAS(blue_led), gpios);
@@ -85,9 +115,6 @@ static const struct gpio_dt_spec s_green = GPIO_DT_SPEC_GET(DT_ALIAS(green_led),
 #else
 static const struct gpio_dt_spec s_status = GPIO_DT_SPEC_GET(DT_ALIAS(status_led), gpios);
 #endif
-
-static atomic_t s_state    = ATOMIC_INIT(LED_STATE_IDLE);
-static atomic_t s_progress = ATOMIC_INIT(0);
 
 /*
  * Stack for the blink thread, which does nothing but read an atomic, poke a
@@ -352,3 +379,5 @@ static void led_thread(void *a, void *b, void *c)
 		step++;
 	}
 }
+
+#endif /* LED_NONE */

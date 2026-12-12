@@ -1,0 +1,77 @@
+/*
+ * Flash partition table for ESP32-S3 boards with only 4 MB of flash
+ * (the Elecrow ThinkNode M5).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Shared by the application image and the MCUboot image, as
+ * esp32s3_partitions.dtsi is for the 8 and 16 MB boards: one fragment is what
+ * stops the two images disagreeing about where the slots are. Read that file
+ * first; this one only says what differs.
+ *
+ * esp32s3_partitions.dtsi puts LittleFS at 0x3B0000, 64 KB below the end of a
+ * 4 MB part, so it cannot be used here. The first two partitions are kept
+ * where they are, so MCUboot is still written at 0x0 and the signed
+ * application at 0x20000 (PART_LAYOUT in web/tools/stage-firmware.mjs, held
+ * to this file by stage-firmware.test.mjs); the slots shrink so that a
+ * useful filesystem is left:
+ *
+ *   0x000000    64K  boot_partition     MCUboot
+ *   0x010000    64K  sys_partition      vendor slot, kept as in the 8 MB table
+ *   0x020000   768K  slot0_partition    image-0
+ *   0x0E0000   768K  slot1_partition    image-1
+ *   0x1A0000    64K  storage_partition  settings
+ *   0x1B0000  2368K  lfs_partition      LittleFS: the firmware packages
+ *
+ * **768 KB slots.** The application is ~450 KB (ESP32-S3 builds carry the
+ * Espressif BLE controller blob), so a slot has ~300 KB of headroom, and
+ * swap-using-move costs one sector of it. The 8 MB table's 1792 KB slots
+ * would leave 448 KB for LittleFS: less than one MeshCore package. With
+ * 768 KB, LittleFS is 2368 KB, four or five packages, a little more than
+ * the ThinkNode M1's whole 2 MB QSPI part.
+ *
+ * Growing a slot later moves lfs_partition and so reformats every deployed
+ * device's package store; shrinking one below the image fails to link, so
+ * the build says so first.
+ */
+
+&flash0 {
+	/delete-node/ partitions;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		boot_partition: partition@0 {
+			label = "mcuboot";
+			reg = <0x00000000 DT_SIZE_K(64)>;
+		};
+
+		sys_partition: partition@10000 {
+			label = "sys";
+			reg = <0x00010000 DT_SIZE_K(64)>;
+		};
+
+		slot0_partition: partition@20000 {
+			label = "image-0";
+			reg = <0x00020000 DT_SIZE_K(768)>;
+		};
+
+		slot1_partition: partition@e0000 {
+			label = "image-1";
+			reg = <0x000e0000 DT_SIZE_K(768)>;
+		};
+
+		storage_partition: partition@1a0000 {
+			label = "storage";
+			reg = <0x001a0000 DT_SIZE_K(64)>;
+		};
+
+		/* Everything left, to the end of the 4 MB part. */
+		lfs_partition: partition@1b0000 {
+			label = "littlefs_storage";
+			reg = <0x001b0000 DT_SIZE_K(2368)>;
+		};
+	};
+};

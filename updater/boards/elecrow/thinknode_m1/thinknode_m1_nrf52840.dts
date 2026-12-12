@@ -1,0 +1,283 @@
+/*
+ * Elecrow ThinkNode M1: nRF52840 + SX1262, SSD1681 1.54" e-paper, MX25R1635F.
+ *
+ * Ported from ZephCore's board (MIT), whose 2026-04 revision was checked
+ * against Elecrow's datasheet (two LEDs, button roles), and cut down to what
+ * the updater drives. Every pin was cross-checked against MeshCore's
+ * variants/thinknode_m1 and Meshtastic's ELECROW-ThinkNode-M1; where they
+ * disagree, notes/boards.md says which was followed and why.
+ *
+ * The board describes the hardware. The application overlay
+ * (updater/boards/thinknode_m1.overlay) adds its choices: the partition
+ * table (MCUboot, thinknode_m1_partitions.dtsi), the filesystem on the QSPI
+ * flash, the LED and battery aliases, the UI's input model and the scaled
+ * 1-bit view of the e-paper.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+/dts-v1/;
+#include <nordic/nrf52840_qiaa.dtsi>
+/* Elecrow's Adafruit-family UF2 bootloader with S140 6.1.1: application at
+ * 0x26000, as the RAK4631. The overlay replaces this table. */
+#include <nordic/nrf52840_partition_uf2_sdv6.dtsi>
+#include <zephyr/dt-bindings/lora/sx126x.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include "thinknode_m1_nrf52840-pinctrl.dtsi"
+
+/ {
+	model = "Elecrow ThinkNode M1";
+	compatible = "elecrow,thinknode-m1";
+
+	chosen {
+		zephyr,code-partition = &code_partition;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		/* P0.13, active high: Meshtastic's LED_NOTIFICATION, MeshCore's
+		 * P_LORA_TX_LED (driven HIGH to light), ZephCore's "blue". The
+		 * red LED on P1.04 is Meshtastic's LED_POWER, which the charger
+		 * also blinks; not described, so the MCU leaves it alone. */
+		notify_led: led_0 {
+			gpios = <&gpio0 13 GPIO_ACTIVE_HIGH>;
+			label = "Notification LED";
+		};
+	};
+
+	buttons: buttons {
+		compatible = "gpio-keys";
+
+		/* P1.10, to GND: the page-turn key. MeshCore's PIN_USER_BTN,
+		 * Meshtastic's PIN_BUTTON1; holding it through a reset enters
+		 * the bootloader's OTA DFU (its board.h). The application overlay
+		 * turns its code into tap = next / hold = select. */
+		page_button: button_0 {
+			gpios = <&gpio1 10 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_0>;
+			label = "Page Button";
+		};
+
+		/* P1.07, to GND: the function key. MeshCore's BACKLIGHT_BTN,
+		 * Meshtastic's ALT_BUTTON_PIN, ZephCore's KEY_ENTER. Here: select. */
+		func_button: button_1 {
+			gpios = <&gpio1 7 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_ENTER>;
+			label = "Function Button";
+		};
+	};
+
+	/*
+	 * PWR_EN, P0.12, active high: Meshtastic "controls power for all
+	 * peripherals (eink + GPS + LoRa + Sensor)", and per ZephCore it also
+	 * feeds the QSPI flash. On at boot, before the flash probes (the board's
+	 * Kconfig.defconfig moves fixed regulators to priority 30), and init
+	 * waits 10 ms after switching it on: the MX25R wants 800 us, the
+	 * SX1262's POR a few ms.
+	 */
+	periph_power: periph-power {
+		compatible = "regulator-fixed";
+		regulator-name = "periph-power";
+		enable-gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>;
+		regulator-boot-on;
+		regulator-always-on;
+		startup-delay-us = <10000>;
+	};
+
+	/* MIPI-DBI over SPIM1 for the SSD1681 (GxEPD2_154_D67 in MeshCore and
+	 * Meshtastic, 200x200). D/C P0.28, RESET P0.02 active low, BUSY P0.03
+	 * active high, CS P0.30 (on the SPI node). */
+	mipi_dbi {
+		compatible = "zephyr,mipi-dbi-spi";
+		spi-dev = <&spi1>;
+		dc-gpios = <&gpio0 28 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+		write-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* rotation, tssv and the two border waveforms are ZephCore's,
+		 * which runs this panel through the same Zephyr driver. Both
+		 * refresh profiles use the controller's OTP waveforms (no lut);
+		 * the empty-but-present `partial` node is what turns the
+		 * driver's partial refresh on. */
+		epd: ssd16xxfb@0 {
+			compatible = "solomon,ssd1681";
+			reg = <0>;
+			mipi-max-frequency = <4000000>;
+			width = <200>;
+			height = <200>;
+			rotation = <270>;
+			busy-gpios = <&gpio0 3 GPIO_ACTIVE_HIGH>;
+			tssv = <0x80>;
+
+			full {
+				border-waveform = <0x05>;
+			};
+
+			partial {
+				border-waveform = <0x80>;
+			};
+		};
+	};
+
+	aliases {
+		led0 = &notify_led;
+		sw0 = &page_button;
+		lora0 = &lora;
+		watchdog0 = &wdt0;
+	};
+};
+
+/*
+ * No DC/DC: both regulators stay in LDO mode (reg0 left disabled, reg1 at
+ * the SoC default). The DC/DC converters need their external inductors, and
+ * nothing read says this board has them: MeshCore derives the M1's board
+ * class from NRF52Board, not NRF52BoardDCDC (which its T096, T114 and T-Echo
+ * use), and Elecrow's bootloader leaves both off. ZephCore's board turns
+ * both on; this repo's first image for the M1 did the same and never came
+ * up on USB, which this is the suspected cause of (notes/boards.md). LDO
+ * mode works with or
+ * without the inductors; it costs some current, which an updater can spare.
+ */
+
+&gpiote {
+	status = "okay";
+};
+
+&gpio0 {
+	status = "okay";
+
+	/* P0.21: the TCXO's supply. MeshCore PIN_TXCO, driven HIGH in
+	 * initVariant(); Meshtastic SX126X_POWER_EN; ZephCore tcxo-enable,
+	 * boot-on. The updater never sleeps the radio for long: a hog. */
+	tcxo-power-hog {
+		gpio-hog;
+		gpios = <21 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "tcxo-power";
+	};
+
+	/* P0.06: the buzzer (MeshCore/Meshtastic PIN_BUZZER). Held low so a
+	 * floating pin cannot make it click. */
+	buzzer-hog {
+		gpio-hog;
+		gpios = <6 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "buzzer";
+	};
+};
+
+&gpio1 {
+	status = "okay";
+
+	/* P1.02: GNSS enable / standby (MeshCore GPS_EN, driven LOW in
+	 * initVariant() "shutdown gps"; Meshtastic PIN_GPS_STANDBY, low =
+	 * allowed to sleep). Held low: the updater has no use for it. */
+	gps-en-hog {
+		gpio-hog;
+		gpios = <2 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "gps-en";
+	};
+
+	/* P1.05: the GNSS module's RESET, active low (Meshtastic
+	 * PIN_GPS_REINIT, ZephCore gps-reset, MeshCore's variant.h
+	 * PIN_GPS_RESET). Held in reset, ZephCore's way of stopping the
+	 * module drawing current (it ignores its standby pin). MeshCore's
+	 * platformio.ini calls the same pin SX126X_POWER_EN and drives it
+	 * HIGH; if the radio does not answer at boot, this is the line to
+	 * flip (notes/boards.md). The logical level is "active": pin low. */
+	gps-reset-hog {
+		gpio-hog;
+		gpios = <5 GPIO_ACTIVE_LOW>;
+		output-high;
+		line-name = "gps-reset";
+	};
+
+	/* P1.11: the e-paper's front light (Meshtastic PIN_EINK_EN, "really
+	 * just backlight power"; ZephCore disp-pwr-enable). Off: an e-paper
+	 * needs no light to be read, and the updater does not switch it. */
+	frontlight-hog {
+		gpio-hog;
+		gpios = <11 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "frontlight";
+	};
+};
+
+/* The display bus. Write-only, so no MISO. */
+&spi1 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	cs-gpios = <&gpio0 30 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&spi1_default>;
+	pinctrl-1 = <&spi1_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+&spi2 {
+	compatible = "nordic,nrf-spim";
+	status = "okay";
+	cs-gpios = <&gpio0 24 GPIO_ACTIVE_LOW>;
+	pinctrl-0 = <&spi2_default>;
+	pinctrl-1 = <&spi2_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	lora: lora@0 {
+		compatible = "semtech,sx1262";
+		reg = <0>;
+		spi-max-frequency = <8000000>;
+		reset-gpios = <&gpio0 25 GPIO_ACTIVE_LOW>;
+		busy-gpios = <&gpio0 17 GPIO_ACTIVE_HIGH>;
+		dio1-gpios = <&gpio0 20 (GPIO_PULL_DOWN | GPIO_ACTIVE_HIGH)>;
+		/* DIO2 switches the RF path; no RXEN/TXEN or FEM on this board
+		 * (none of the three sources has one). */
+		dio2-tx-enable;
+		/* 1.8 V: MeshCore and ZephCore. Meshtastic says 3.3 V, but its
+		 * comment has the TCXO powered from P0.21 (the hog above), so
+		 * DIO3's voltage is likely moot; 1.8 V is what both Zephyr- and
+		 * MeshCore-based firmware run on this board. */
+		dio3-tcxo-voltage = <SX126X_DIO3_TCXO_1V8>;
+		/* 5 ms, not 10: paid on every TX->RX turn (notes/boards.md). */
+		tcxo-power-startup-delay-ms = <5>;
+		rx-boosted;
+	};
+};
+
+/*
+ * MX25R1635F, 2 MB (MeshCore/Meshtastic EXTERNAL_FLASH_DEVICES; Meshtastic's
+ * comment names a WP25R1635FZUIL0, a pin-compatible part). Single-lane
+ * (FAST_READ / PP) at 16 MHz, as on the Wio Tracker L1 and ZephCore: quad
+ * needs the QE bit, and a wrong quad setting is a mount that fails.
+ * Deep power-down: tDP 10 us in, tRDP 35 us out (MX25R1635F datasheet);
+ * the driver releases DPD at init, in case the previous firmware left the
+ * part in it.
+ */
+&qspi {
+	status = "okay";
+	pinctrl-0 = <&qspi_default>;
+	pinctrl-1 = <&qspi_sleep>;
+	pinctrl-names = "default", "sleep";
+
+	mx25r16: mx25r1635f@0 {
+		compatible = "nordic,qspi-nor";
+		reg = <0>;
+		writeoc = "pp";
+		readoc = "fastread";
+		sck-frequency = <16000000>;
+		jedec-id = [c2 28 15];
+		size = <16777216>;	/* bits: 2 MB */
+		has-dpd;
+		t-enter-dpd = <10000>;
+		t-exit-dpd = <35000>;
+	};
+};
+
+zephyr_udc0: &usbd {
+	compatible = "nordic,nrf-usbd";
+	status = "okay";
+};
+
+#include <../boards/common/usb/cdc_acm_serial.dtsi>

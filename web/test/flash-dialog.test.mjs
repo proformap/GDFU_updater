@@ -71,6 +71,14 @@ const MANIFEST = {
       file: "merged.hex", bytes: 727000, sha256: "d".repeat(64),
       uf2: "merged.uf2",
     },
+    /* MCUboot at 0x26000 (Elecrow's S140 6.1.1 bootloader). */
+    {
+      board: "thinknode_m1/nrf52840", usb: "nordic-serial-dfu",
+      dir: "thinknode_m1_nrf52840", tag: "v1.0.0",
+      published: "2026-08-01T00:00:00Z",
+      file: "merged.hex", bytes: 918000, sha256: "9".repeat(64), version: "1.0.0",
+      dfu: "dfu_application.zip", dfuVersion: "1.0.0", uf2: "merged.uf2",
+    },
     /* The ESP32-S3 boards: no merged hex, two images at two offsets. */
     {
       board: "xiao_esp32s3/esp32s3/procpu", usb: "esptool",
@@ -110,6 +118,26 @@ const MANIFEST = {
       parts: [
         { file: "mcuboot.bin", offset: 0, bytes: 55584, sha256: "4".repeat(64) },
         { file: "app.signed.bin", offset: 0x20000, bytes: 445080, sha256: "5".repeat(64) },
+      ],
+    },
+    {
+      board: "station_g2/esp32s3/procpu", usb: "esptool",
+      dir: "station_g2_esp32s3_procpu", tag: "v1.0.0",
+      published: "2026-08-01T00:00:00Z",
+      dfu: "dfu_application.zip", dfuVersion: "1.0.0",
+      parts: [
+        { file: "mcuboot.bin", offset: 0, bytes: 55584, sha256: "8".repeat(64) },
+        { file: "app.signed.bin", offset: 0x20000, bytes: 440000, sha256: "9".repeat(64) },
+      ],
+    },
+    {
+      board: "thinknode_m5/esp32s3/procpu", usb: "esptool",
+      dir: "thinknode_m5_esp32s3_procpu", tag: "v1.0.0",
+      published: "2026-08-01T00:00:00Z",
+      dfu: "dfu_application.zip", dfuVersion: "1.0.0",
+      parts: [
+        { file: "mcuboot.bin", offset: 0, bytes: 55584, sha256: "a".repeat(64) },
+        { file: "app.signed.bin", offset: 0x20000, bytes: 446000, sha256: "b".repeat(64) },
       ],
     },
     {
@@ -206,11 +234,11 @@ t("no 'cannot flash' notice with the APIs present", !/has no WebUSB/.test(text()
 
 const boardButtons = () => [...dlg().querySelectorAll(".flash-board")];
 
-t("every published board is offered", boardButtons().length === 9,
+t("every published board is offered", boardButtons().length === 12,
   boardButtons().map(b => b.textContent.trim()).join(" | "));
 t("boards are named for humans, not as Zephyr targets",
   boardButtons().map(b => b.textContent.trim()).join("|") ===
-  "Heltec T096|Heltec WiFi LoRa 32 V3|Heltec WiFi LoRa 32 V4|Heltec WiFi LoRa 32 V4 (R8)|Heltec Wireless Stick Lite V3|RAK4631|Wio Tracker L1|XIAO ESP32S3 + Wio-SX1262|XIAO nRF52840 + Wio-SX1262",
+  "B&Q Station G2|Elecrow ThinkNode M1|Elecrow ThinkNode M5|Heltec T096|Heltec WiFi LoRa 32 V3|Heltec WiFi LoRa 32 V4|Heltec WiFi LoRa 32 V4 (R8)|Heltec Wireless Stick Lite V3|RAK4631|Wio Tracker L1|XIAO ESP32S3 + Wio-SX1262|XIAO nRF52840 + Wio-SX1262",
   boardButtons().map(b => b.textContent.trim()).join("|"));
 t("no board is pre-selected",
   boardButtons().every(b => b.getAttribute("aria-checked") === "false"));
@@ -227,10 +255,12 @@ await wait(300);
   t("choosing the nRF52840 shows the serial-DFU panel", /Nordic serial DFU|Adafruit/.test(text()));
   t("it says how to reach the bootloader", /Double-tap the RESET button/.test(text()));
   t("it offers one flash button", !!findButton(/Flash newest/));
-  /* This board *does* keep a reboot button: its application and its
-   * bootloader are different USB devices, so the port cannot survive. */
-  t("and a reboot button, because its port does not survive the reset",
-    !!findButton(/Reboot into bootloader/));
+  /* No separate reboot button: Flash newest probes the port and sends the
+   * 1200-baud touch itself when the board is running its application. */
+  t("no separate reboot button; flashing does the touch",
+    !findButton(/Reboot into bootloader/));
+  t("it says flashing restarts a running board into its bootloader",
+    /restarts it into its bootloader by itself/.test(text()));
 }
 
 /* The T096: the same bootloader family, so the same panel, with no MCUboot
@@ -240,11 +270,19 @@ await wait(300);
 t("Heltec T096: the serial-DFU panel is shown", /Nordic serial DFU|Adafruit/.test(text()));
 t("Heltec T096: it offers one flash button", !!findButton(/Flash newest/));
 
+/* The ThinkNode M1: the same bootloader family again, with MCUboot. */
+click(boardButtons().find(b => /Elecrow ThinkNode M1/.test(b.textContent)));
+await wait(300);
+t("ThinkNode M1: the serial-DFU panel is shown", /Nordic serial DFU|Adafruit/.test(text()));
+t("ThinkNode M1: it offers one flash button", !!findButton(/Flash newest/));
+
 /* --- the ESP32-S3 boards ------------------------------------------------ */
 
 for (const [name, re] of [["XIAO ESP32S3", /XIAO ESP32S3/], ["Heltec WSL3", /Heltec Wireless/],
                           ["Heltec V4 R8", /Heltec WiFi LoRa 32 V4 \(R8\)/],
-                          ["Heltec V4", /^Heltec WiFi LoRa 32 V4$/]]) {
+                          ["Heltec V4", /^Heltec WiFi LoRa 32 V4$/],
+                          ["B&Q Station G2", /B&Q Station G2/],
+                          ["ThinkNode M5", /Elecrow ThinkNode M5/]]) {
   click(boardButtons().find(b => re.test(b.textContent)));
   await wait(300);
   t(`${name}: the ROM-loader panel is shown`, /ROM loader/.test(text()));

@@ -50,6 +50,8 @@ endif()
 
 # Heltec T096: its ST7735 TFT, shown to ui.c as a 1-bit display.
 target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_TFT app PRIVATE src/display_mono_tft.c)
+# ThinkNode M1: its 200x200 e-paper, shown to ui.c as a scaled 128x64.
+target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_SCALE app PRIVATE src/display_mono_scale.c)
 
 # Boards with an enabled semtech,sx1262 node (CONFIG_APP_GDFU in Kconfig).
 # gdfu_frame.c carries no Zephyr headers so the host test can compile it.

@@ -34,16 +34,19 @@ wiol1:wio_tracker_l1/nrf52840
 rak4631:rak4631/nrf52840
 nrf52wio:xiao_ble/nrf52840/wio
 t096:heltec_t096/nrf52840
+thinknode_m1:thinknode_m1/nrf52840
 s3wio:xiao_esp32s3/esp32s3/procpu
 wsl3:heltec_wireless_stick_lite_v3/esp32s3/procpu
 v4r8:heltec_wifi_lora32_v4_r8/esp32s3/procpu
 v4:heltec_wifi_lora32_v4/esp32s3/procpu
 v3:heltec_wifi_lora32_v3/esp32s3/procpu
+station_g2:station_g2/esp32s3/procpu
+thinknode_m5:thinknode_m5/esp32s3/procpu
 "
 
 DEFAULT_BOARD="wio_tracker_l1/nrf52840"
 
-board_slugs() { printf '%s\n' "${BOARDS}" | sed -n 's/^\([a-z0-9]*\):.*/\1/p'; }
+board_slugs() { printf '%s\n' "${BOARDS}" | sed -n 's/^\([a-z0-9_]*\):.*/\1/p'; }
 board_target() { printf '%s\n' "${BOARDS}" | sed -n "s/^$1://p"; }
 
 is_board_token() {
@@ -227,6 +230,7 @@ run_one() {
         echo "  XIAO ESP32S3: hold BOOT, tap RESET, release BOOT"
         echo "  Heltec WSL3:  hold PRG, tap RST, release PRG"
         echo "  Heltec V4:    hold PRG (BOOT), tap RST, release PRG"
+        echo "  ThinkNode M5: no BOOT key on the case; the CH340's DTR/RTS reach the ROM"
         shift || true
         west flash --build-dir "${BUILD_DIR}" "$@"
         exit 0

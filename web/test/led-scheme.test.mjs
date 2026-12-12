@@ -84,11 +84,24 @@ const shapeOf = (set) => {
   return null;
 };
 
+/** A board with no LED the MCU can drive says so (led.c's LED_NONE), in its
+ *  overlay or one it includes, and must then declare no LED alias at all. */
+function declaresNoLed(name, seen = new Set()) {
+  if (seen.has(name)) return false;
+  seen.add(name);
+  const src = codeOf(read(`${OVERLAYS}/${name}`));
+  if (/zephyr,user\s*\{[^}]*\bno-status-led\s*;/.test(src)) return true;
+  return [...src.matchAll(/#include\s+"([a-z0-9_]+\.overlay)"/g)]
+    .some(m => declaresNoLed(m[1], seen));
+}
+
 for (const f of files) {
   const set = aliasesOf(f);
-  const shape = shapeOf(set);
+  const none = declaresNoLed(f);
+  const shape = none ? (set.size === 0 ? "none" : null) : shapeOf(set);
   t(`${f}: declares a set led.c implements`, shape !== null,
-    shape ?? `has {${[...set].sort().join(",") || "nothing"}}`);
+    shape ?? (none ? `no-status-led beside {${[...set].sort().join(",")}}`
+                   : `has {${[...set].sort().join(",") || "nothing"}}`));
 }
 
 /* And led.c really does gate on those three, so the table above cannot quietly
@@ -99,6 +112,9 @@ t("led.c selects on red+green+blue",
 t("...on green+blue without a red", /LED_HAVE_DUO \(!LED_HAVE_RGB/.test(led));
 t("...and refuses a board with none of them",
   /#error "This board supplies no LED aliases/.test(led));
+t("...unless it declares zephyr,user no-status-led, which runs no LED thread",
+  /#define LED_NONE[\s\S]{0,160}DT_NODE_HAS_PROP\(DT_PATH\(zephyr_user\), no_status_led\)/.test(led) &&
+  /#if LED_NONE[\s\S]*#else[\s\S]*K_THREAD_DEFINE\(led_tid[\s\S]*#endif\s*$/.test(led));
 
 /* --- the two-colour renderer says what the RGB one says ----------------- */
 

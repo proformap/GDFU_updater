@@ -1,0 +1,124 @@
+/*
+ * Elecrow ThinkNode M1 (`thinknode_m1/nrf52840`): application overlay.
+ *
+ * The board itself (radio, e-paper, buttons, LED, flash, power rails) is
+ * this repo's custom board in boards/elecrow/thinknode_m1/. This file adds
+ * what is the application's choice:
+ *
+ *   - the partition table: MCUboot chainloaded at 0x26000 with two slots in
+ *     internal flash (thinknode_m1_partitions.dtsi), and the 2 MB QSPI
+ *     flash as the filesystem, whole, as on the Wio Tracker L1;
+ *   - the LED and battery aliases led.c and battery.c look for;
+ *   - the e-paper as a scaled 128x64 1-bit display for ui.c;
+ *   - the input model: tap/hold on the page key, plus the function key as
+ *     a second select.
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
+
+#include "../common.dtsi"
+#include "../thinknode_m1_partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &slot0_partition;
+		zephyr,display = &epd_ui;
+	};
+
+	/* One LED the MCU drives, so led.c's single-LED scheme. */
+	aliases {
+		status-led = &notify_led;
+		battery-voltage = &vbatt;
+	};
+
+	/* ui.c's 128x64 grid drawn on the 200x200 panel at 1.5625x: the full
+	 * width, 100 rows, centred (src/display_mono_scale.c). Unscaled, a
+	 * 6x8 character on this 1.54" panel is 0.8 mm wide. */
+	epd_ui: epd-ui {
+		compatible = "gdfu,mono-scale";
+		panel = <&epd>;
+		width = <128>;
+		height = <64>;
+		/* Brought up by ui.c's thread, not at boot: see &epd below. */
+		zephyr,deferred-init;
+	};
+
+	/*
+	 * Two keys. The page key (P1.10) carries the one-button model the
+	 * Heltec boards use (notes/boards.md):
+	 *
+	 *   short press (released before 600 ms)  -> next item, wrapping
+	 *   long press  (held 600 ms)             -> select
+	 *
+	 * and the function key (P1.07) reports INPUT_KEY_ENTER straight from
+	 * gpio-keys (board dts), the same code as the long press: select in
+	 * one press. ui.c reads both codes from this node, so the function key
+	 * is held to it by ui-input.test.mjs.
+	 */
+	ui_longpress: ui-longpress {
+		compatible = "zephyr,input-longpress";
+		input = <&buttons>;
+		input-codes = <INPUT_KEY_0>;
+		short-codes = <INPUT_KEY_DOWN>;
+		long-codes = <INPUT_KEY_ENTER>;
+		long-delay-ms = <600>;
+	};
+
+	/*
+	 * Battery: P0.04 (AIN2) behind 150k over 150k, 2:1. MeshCore
+	 * ThinkNodeM1Board.h ("150K + 150K voltage divider on VBAT", x2.0),
+	 * Meshtastic ADC_MULTIPLIER 2.02, ZephCore 2:1. No enable pin: the
+	 * divider is always connected (~14 uA at 4.2 V). Not yet checked
+	 * against a multimeter.
+	 */
+	vbatt: vbatt {
+		compatible = "voltage-divider";
+		io-channels = <&adc 2>;
+		output-ohms = <150000>;
+		full-ohms = <300000>;
+	};
+};
+
+&adc {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@2 {
+		reg = <2>;
+		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		/* 40 us: the 10 us default cannot charge the sample capacitor
+		 * through 75k of source impedance and reads low
+		 * (notes/boards.md, Battery monitoring). */
+		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+		zephyr,input-positive = <NRF_SAADC_AIN2>;
+		zephyr,resolution = <12>;
+	};
+};
+
+/*
+ * The SSD16xx driver waits on BUSY with no timeout, and its init ends in a
+ * full refresh (~2 s). At boot that sits in front of USB (APPLICATION level)
+ * and everything after it, so a panel that never drops BUSY would leave a
+ * board with no console and no Bluetooth. Deferred, ui.c's thread brings it
+ * up (through the wrapper above) and only that thread can wait on it.
+ */
+&epd {
+	zephyr,deferred-init;
+};
+
+&mx25r16 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		lfs_partition: partition@0 {
+			label = "littlefs_storage";
+			reg = <0x00000000 DT_SIZE_M(2)>;
+		};
+	};
+};

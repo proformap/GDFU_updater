@@ -66,8 +66,9 @@ jobs:
           # own copy of this list.
           #
           # slot0/low/limit are this board's partition geometry, from
-          # updater/nrf52840_partitions.dtsi, updater/rak4631_partitions.dtsi
-          # and updater/heltec_t096_partitions.dtsi.
+          # updater/nrf52840_partitions.dtsi, updater/rak4631_partitions.dtsi,
+          # updater/heltec_t096_partitions.dtsi and
+          # updater/thinknode_m1_partitions.dtsi.
           # They are what the merged-image check asserts against;
           # stage-firmware.test.mjs holds them to the fragments.
           #
@@ -115,6 +116,16 @@ jobs:
             low: "0x26000"
             slot0: "0x26000"
             limit: "0x6c000"  # lfs_partition
+          # Elecrow ThinkNode M1. Elecrow's build of the bootloader, S140
+          # 6.1.1, so 0x26000 — with MCUboot, as the Wio Tracker L1: its
+          # 2 MB QSPI flash holds the packages, leaving internal flash for
+          # two slots (updater/thinknode_m1_partitions.dtsi). A custom
+          # board in updater/boards/elecrow/.
+          - board: thinknode_m1/nrf52840
+            slug: thinknode_m1
+            low: "0x26000"
+            slot0: "0x30000"
+            limit: "0xf4000"
           # NOT here: the ESP32-S3 boards. This container is Nordic's and
           # carries no Xtensa toolchain, and the Espressif build additionally
           # needs `west blobs fetch hal_espressif`. They are the second job
@@ -441,6 +452,12 @@ jobs:
           # WSL3 plus the OLED; not run on hardware.
           - board: heltec_wifi_lora32_v3/esp32s3/procpu
             slug: heltec_wifi_lora32_v3
+          # B&Q Station G2 (SX1262 + 35 dBm PA).
+          - board: station_g2/esp32s3/procpu
+            slug: station_g2
+          # Elecrow ThinkNode M5 (4 MB flash: esp32s3_4mb_partitions.dtsi).
+          - board: thinknode_m5/esp32s3/procpu
+            slug: thinknode_m5
     steps:
       - uses: actions/checkout@v7
 

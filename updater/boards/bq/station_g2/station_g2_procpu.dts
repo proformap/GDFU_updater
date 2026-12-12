@@ -1,0 +1,209 @@
+/*
+ * B&Q Consulting Station G2 — ESP32-S3R8 + SX1262 + 35 dBm LoRa PA and an
+ * 18.5 dB LNA + 1.3" SH1106-class OLED + one user button.
+ *
+ * Not in the pinned Zephyr tree. Laid out like this repo's
+ * heltec_wifi_lora32_v4_r8 board (same SoC) and cut to what the updater
+ * drives. Pins: MeshCore variants/station_g2 (platformio.ini, target.cpp)
+ * and Meshtastic variants/esp32s3/station-common/station_common.h, which
+ * agree pin for pin; RF, PA and power facts: B&Q's wiki page for the
+ * Station G2 (wiki.bqvoy.com/en/meshtastic/station-g2). GPS (GROVE UART,
+ * GPIO7/15), the IO extension socket and WiFi are not described.
+ *
+ * The partition table is NOT here: like every board in this repo it comes
+ * from updater/esp32s3_partitions.dtsi via the application overlay and the
+ * MCUboot overlay, so both images read one table. The vendor 16 MB table is
+ * included only so the board builds standalone.
+ *
+ * What the board does not have, so this file does not describe it:
+ *   - no MCU-driven LED. The three LEDs (red LV, green HV, blue PA) show the
+ *     3.3 V and 7.5 V rails; the application overlay says so to led.c.
+ *   - no battery and no battery sense (B&Q: "Battery: -"; MeshCore's
+ *     getBattMilliVolts() returns 0; Meshtastic's battery block is
+ *     commented out).
+ *   - no PA enable, LNA enable or RF switch GPIO: the SX1262's DIO2 drives
+ *     the switch, and the PA is powered by its own 7.5 V DC-DC, which runs
+ *     only on 15 V USB-PD or a 9-19 V supply (on plain 5 V USB the PA is
+ *     unpowered: red LED only).
+ *   - no switched peripheral rail: the OLED is on 3.3 V.
+ *
+ * GPIO32..53 are `gpio1` pins 0..21: GPIO38 is gpio1 6, GPIO47 gpio1 15,
+ * GPIO48 gpio1 16. The octal PSRAM in the package takes GPIO33..37.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+
+#include <espressif/esp32s3/esp32s3_r8.dtsi>
+#include "station_g2-pinctrl.dtsi"
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/lora/sx126x.h>
+#include <espressif/partitions_0x0_amp_16M.dtsi>
+
+/* The 16 MB external part (esptool: GigaDevice c8/4018, quad, 3.3 V).
+ * esp32s3_r8.dtsi says nothing about flash. The flash size in the image
+ * header comes from this node, and MCUboot's header is the one the flash
+ * driver believes, so it is stated here once for both images. */
+&flash0 {
+	reg = <0x0 DT_SIZE_M(16)>;
+};
+
+/ {
+	model = "B&Q Consulting Station G2 PROCPU";
+	compatible = "bq,station-g2";
+
+	aliases {
+		uart-0 = &uart0;
+		i2c-0 = &i2c0;
+		lora0 = &lora0;
+		sw0 = &button0;
+		watchdog0 = &wdt0;
+	};
+
+	chosen {
+		zephyr,sram = &sram1;
+		/* USB-Serial-JTAG: the USB-C goes straight to the S3. */
+		zephyr,console = &usb_serial;
+		zephyr,shell-uart = &usb_serial;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &slot0_partition;
+		zephyr,bt-hci = &esp32_bt_hci;
+		zephyr,display = &sh1106_128x64;
+	};
+
+	/* Program button, GPIO38, active low, needs the pull-up (Meshtastic
+	 * BUTTON_PIN 38 + BUTTON_NEED_PULLUP; MeshCore PIN_USER_BTN=38,
+	 * MomentaryButton(..., reverse=true) = active low with INPUT_PULLUP).
+	 * The "Firmware Download" button is GPIO0, the ROM strap; it is left to
+	 * the ROM. */
+	buttons: buttons {
+		compatible = "gpio-keys";
+
+		button0: button_0 {
+			gpios = <&gpio1 6 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "Program";
+			zephyr,code = <INPUT_KEY_0>;
+		};
+	};
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&usb_serial {
+	status = "okay";
+};
+
+&i2c0 {
+	status = "okay";
+	/* 100 kHz: the Heltec V3's SSD1306 held the bus busy at 400 kHz, and
+	 * the GROVE/QWIIC sockets share this bus with whatever is plugged in.
+	 * A full frame is ~0.1 s. */
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+	pinctrl-0 = <&i2c0_default>;
+	pinctrl-names = "default";
+
+	/*
+	 * 1.3" 128x64 OLED at 0x3C (MeshCore's SH1106Display default; it also
+	 * probes 0x3D). No reset pin, no switched rail.
+	 *
+	 * The column offset is where the sources differ. B&Q's own Meshtastic
+	 * port (PR "station-g2", Feb 2024) declares USE_SH1107_128_64, which
+	 * drives the panel with SH1106 commands and **column offset 0**
+	 * (SH1106Wire subtype 7). MeshCore uses Adafruit's SH1106G driver,
+	 * whose offset is 2. The vendor's choice is followed; if the picture
+	 * sits two pixels left with a garbage column on the right, make it 2.
+	 */
+	sh1106_128x64: display-controller@3c {
+		compatible = "sinowealth,sh1106";
+		reg = <0x3c>;
+		width = <128>;
+		height = <64>;
+		segment-offset = <0>;
+		page-offset = <0>;
+		display-offset = <0>;
+		multiplex-ratio = <63>;
+		segment-remap;
+		com-invdir;
+		prechargep = <0x22>;
+		/* Counted from boot (absolute uptime). The OLED is on the 3.3 V
+		 * rail from power-up, so this is only margin. */
+		ready-time-ms = <100>;
+	};
+};
+
+&spi2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+	pinctrl-0 = <&spim2_default>;
+	pinctrl-names = "default";
+
+	cs-gpios = <&gpio0 11 GPIO_ACTIVE_LOW>;		/* NSS, GPIO11 */
+
+	/*
+	 * SX1262 -> RF switch -> 35 dBm PA (TX) / 18.5 dB LNA (RX) -> SMA.
+	 *
+	 * The switch is DIO2 (both sources: SX126X_DIO2_AS_RF_SWITCH); there is
+	 * no PA or LNA GPIO. TCXO 32 MHz (KDS DSB211SDN) on DIO3 at 1.8 V.
+	 *
+	 * **No rx-boosted.** B&Q's wiki and MeshCore (SX126X_RX_BOOSTED_GAIN=0,
+	 * "Must be OFF for the Station G2") both turn the SX1262's boosted gain
+	 * off behind this LNA. sx1262_gfsk.c currently boosts on every board
+	 * regardless (it matches the target), so leaving the property out
+	 * records the hardware's preference without changing behaviour;
+	 * notes/boards.md discusses it.
+	 *
+	 * The PA saturates at 19 dBm in (B&Q's conduction test; MeshCore
+	 * MAX_LORA_TX_POWER=19 "max output without burning out the PA";
+	 * Meshtastic SX126X_MAX_POWER 19). The cap is applied in the
+	 * application overlay (zephyr,user sx1262-tx-power-max-dbm).
+	 */
+	lora0: modem@0 {
+		compatible = "semtech,sx1262";
+		reg = <0>;
+		reset-gpios = <&gpio0 21 GPIO_ACTIVE_LOW>;		/* GPIO21 */
+		busy-gpios = <&gpio1 15 GPIO_ACTIVE_HIGH>;		/* GPIO47 */
+		dio1-gpios = <&gpio1 16 (GPIO_PULL_DOWN | GPIO_ACTIVE_HIGH)>;	/* GPIO48 */
+		dio2-tx-enable;
+		dio3-tcxo-voltage = <SX126X_DIO3_TCXO_1V8>;
+		/* 5 ms: the SX1262 drops the TCXO in STDBY_RC, so this is paid
+		 * on every TX->RX turn; 10 ms missed prompt ACKs on the XIAO. */
+		tcxo-power-startup-delay-ms = <5>;
+		spi-max-frequency = <4000000>;
+	};
+};
+
+&timer0 {
+	status = "okay";
+};
+
+&timer1 {
+	status = "okay";
+};
+
+&timer2 {
+	status = "okay";
+};
+
+&timer3 {
+	status = "okay";
+};
+
+&wdt0 {
+	status = "okay";
+};
+
+&trng0 {
+	status = "okay";
+};
+
+&esp32_bt_hci {
+	status = "okay";
+};

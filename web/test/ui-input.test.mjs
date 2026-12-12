@@ -113,6 +113,13 @@ for (const { board, label, mine, all } of sources) {
       short.length === 1 && long.length === 1, `short ${short} long ${long}`);
     t(`${board}: ...that differ`, short[0] !== long[0]);
     t(`${board}: ...and a hold threshold`, /long-delay-ms\s*=\s*<\s*\d+\s*>/.test(lp[1]));
+    /* A second key (the ThinkNode M1's function key) must report one of
+     * the two codes ui.c queues; any other code is dropped by on_input()
+     * and the key is dead. */
+    const others = [...keyCodes].filter(c => c !== input[0]);
+    const dead = others.filter(c => c !== short[0] && c !== long[0]);
+    t(`${board}: ...and any other key reports the short or the long code`,
+      dead.length === 0, dead.length ? `dead ${dead.join(",")}` : (others.join(",") || "none"));
   } else {
     const missing = [...JOYSTICK].filter(c => !keyCodes.has(c));
     t(`${board}: joystick: its keys report every code ui.c handles`, missing.length === 0,

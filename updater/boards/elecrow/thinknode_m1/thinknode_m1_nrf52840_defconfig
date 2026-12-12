@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+
+CONFIG_ARM_MPU=y
+CONFIG_HW_STACK_PROTECTION=y
+CONFIG_GPIO=y
+CONFIG_SERIAL=y
+CONFIG_CONSOLE=y
+
+# Elecrow's build of the Adafruit nRF52 bootloader (USB "ELECROW PCA10056",
+# 239A:00DA), S140 6.1.1, which takes UF2. The image the bootloader starts
+# is at 0x26000: MCUboot here (thinknode_m1_partitions.dtsi).
+CONFIG_BUILD_OUTPUT_UF2=y
+CONFIG_USE_DT_CODE_PARTITION=y

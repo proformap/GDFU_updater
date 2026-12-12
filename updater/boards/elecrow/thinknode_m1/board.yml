@@ -1,0 +1,15 @@
+# Elecrow ThinkNode M1: nRF52840 + SX1262, 1.54" 200x200 SSD1681 e-paper,
+# two buttons, MX25R1635F 2 MB QSPI flash, L76K-class GNSS, buzzer.
+#
+# Not in the pinned Zephyr tree, so it is a custom board here, ported from
+# ZephCore's out-of-tree definition (MIT; its 2026-04 revision was checked
+# against Elecrow's datasheet) and cross-checked pin by pin against MeshCore's
+# variants/thinknode_m1 and Meshtastic's variants/nrf52840/ELECROW-ThinkNode-M1.
+# Cut to what the updater drives; the GNSS, buzzer and front light are held
+# off. Details: notes/boards.md, "Elecrow ThinkNode M1".
+board:
+  name: thinknode_m1
+  full_name: Elecrow ThinkNode M1
+  vendor: elecrow
+  socs:
+    - name: nrf52840

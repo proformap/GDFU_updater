@@ -1,0 +1,39 @@
+/*
+ * Devicetree overlay for the MCUboot image on station_g2 (B&Q Station G2).
+ *
+ * Selected by updater/sysbuild/CMakeLists.txt. Same jobs as the other
+ * ESP32-S3 boards' (see mcuboot_heltec_wireless_stick_lite_v3.overlay for
+ * the long version): the application's partition table, MCUboot linked
+ * into boot_partition, and nothing that needs threads.
+ *
+ * The flash size (16 MB) needs no override here: the board's own dts states
+ * it, so both images' headers carry it.
+ */
+#include "../esp32s3_partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+/* As the application overlay: LittleFS to the end of the 16 MB part. MCUboot
+ * never touches it; stated so the two images read one table. */
+&lfs_partition {
+	reg = <0x003b0000 DT_SIZE_K(12608)>;
+};
+
+/* MCUboot builds without threads. The SPI driver (spi_context's lock) does
+ * not compile there, and the I2C bus and the display behind it have no
+ * business in a bootloader. The board has no power-domain or LEDC nodes. */
+&lora0 {
+	status = "disabled";
+};
+
+&spi2 {
+	status = "disabled";
+};
+
+&i2c0 {
+	status = "disabled";
+};

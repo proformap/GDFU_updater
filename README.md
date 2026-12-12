@@ -36,7 +36,10 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 | Heltec WiFi LoRa 32 V4 (R8 variant) | 12.3 MB (internal flash) | verified on hardware (GDFU works); on-device screen and one-button UI |
 | Heltec WiFi LoRa 32 V4 (V4.2 and V4.3) | 12.3 MB (internal flash) | builds; **not tested on hardware** |
 | Heltec Mesh Node T096 | 544 KB (internal flash): one package at a time | boots on hardware (radio, BLE, filesystem, battery); screen, button and GDFU not yet tried. Updated over USB only |
+| Elecrow ThinkNode M1 | 2 MB | verified on hardware (GDFU works); e-paper screen and two-button UI |
 | Heltec WiFi LoRa 32 V3 | 4.3 MB (internal flash) | not tried on a real V3; runs on a WSL3 with an SSD1306 module wired in (screen and one-button UI work) |
+| B&Q Consulting Station G2 | 12.3 MB (internal flash) | boots on hardware (radio, BLE, filesystem, screen driver); screen content, button and GDFU not yet tried. **About 1 W at the antenna at the lowest setting** (see below); no battery gauge, no status LED |
+| Elecrow ThinkNode M5 | 2.3 MB (internal flash) | verified on hardware (GDFU works); e-paper screen and two-button UI, as the ThinkNode M1 |
 
 - **Bluetooth is for management only:** uploading packages, editing config,
   reading logs and starting runs from the web client.
@@ -44,9 +47,21 @@ built for the same frequency profile as the updater's `gdfu_profile`.
   1. Pick a target with the joystick.
   2. Pick a file.
   3. Confirm, and watch the progress on the screen.
-- **So do the Heltec V4, V3 and T096 boards, with their one button:** a short press moves to
+- **So do the Heltec V4, V3, T096 and Station G2 boards, with their one button:** a short press moves to
   the next line, a press held for 0.6 s selects it. Lists end in a
   "< Back" line; a running flash stops with two holds.
+- **The ThinkNode M1 and M5 work the same way on their e-paper screens:**
+  the page key (M5: Next Page) taps and holds as above, and the other key
+  (M1: function, M5: Previous Page) selects in one press.
+  The screen refreshes at most every 2 s on its own (at once after a key),
+  flashes clean every 30 updates and when a run ends, and keeps the result
+  on screen with the power off.
+- **The Station G2 has a 35 dBm amplifier.** At `gdfu_tx_power=10`, the
+  lowest the protocol allows, it puts about 30-31 dBm (1 W) into the antenna
+  when powered from 15 V USB-PD or a 9-19 V supply. Check that this is lawful
+  in your band before using it. The updater never drives the amplifier past
+  its 19 dBm input limit. On a plain 5 V USB port the amplifier is unpowered
+  (only the red LED is lit).
 
 ## Quick start
 
@@ -62,25 +77,31 @@ Everything happens in **[the web client](https://recrof.github.io/GDFU_updater/)
 ### 1. Put the updater firmware on the board
 
 1. Plug the board into USB.
-2. Double-tap **RESET**. The LED pulses and a USB drive appears.
-3. Either:
-   - drop `merged.uf2` from the [latest release](https://github.com/recrof/GDFU_updater/releases)
-     onto that drive, or
+2. Either:
    - open the web client, press **Flash updater**, pick your board and the
      serial port, and press **Flash newest**. This downloads the release,
-     checks its digest, writes it and restarts the board. (Not yet tried on
-     the Wio Tracker L1.)
+     checks its digest, writes it and restarts the board. If the board is
+     running firmware (this updater or MeshCore), it is restarted into its
+     bootloader first. The first time, the browser then asks you to pick the
+     bootloader's port once more; it remembers it after that. Or:
+   - double-tap **RESET** (the LED pulses and a USB drive appears) and drop
+     `merged.uf2` from the [latest release](https://github.com/recrof/GDFU_updater/releases)
+     onto that drive.
 
 A failed write cannot brick the board: the UF2 bootloader is never
 overwritten and always accepts a `.uf2`. Repeat the same steps.
 
-**The ESP32-S3 boards (XIAO ESP32S3, Heltec WSL3, Heltec V3, Heltec V4, Heltec V4 R8) have no UF2 drive.**
+**The ESP32-S3 boards (XIAO ESP32S3, Heltec WSL3, Heltec V3, Heltec V4, Heltec V4 R8, Station G2, ThinkNode M5) have no UF2 drive.**
 Use the web client's **Flash updater**: it resets the board into the chip's
 ROM loader itself, writes the bootloader and application at their offsets,
 checks each with an MD5 read-back, and restarts the board. Nothing to press.
-If the reset does not reach the chip, hold BOOT (Heltec: PRG), tap RESET,
-release BOOT, and try again. Or, from a build tree, `./build.sh s3wio flash`,
-`./build.sh wsl3 flash`, `./build.sh v4r8 flash`, `./build.sh v4 flash` or `./build.sh v3 flash` (needs esptool 5.0.2 or newer). The ROM loader is
+If the reset does not reach the chip, hold BOOT (Heltec: PRG; Station G2:
+Firmware Download), tap RESET (Station G2: Restart), release BOOT, and try
+again. A Station G2 still running MeshCore always needs this the first time:
+MeshCore's USB stack on that board ignores the reset. The ThinkNode M5 has
+no BOOT key on its case (Elecrow's manual lists none), so the reset through
+its USB bridge is the only way in from outside (it worked on the unit here). Or, from a build tree, `./build.sh s3wio flash`,
+`./build.sh wsl3 flash`, `./build.sh v4r8 flash`, `./build.sh v4 flash`, `./build.sh v3 flash`, `./build.sh station_g2 flash` or `./build.sh thinknode_m5 flash` (needs esptool 5.0.2 or newer). The ROM loader is
 in silicon, so a bad write is recoverable the same way. This route has not
 been exercised on hardware.
 
@@ -199,7 +220,7 @@ or the nRF Connect for VS Code extension.
 ```bash
 ./build.sh boards            # list board short names
 ./build.sh                   # default board: Wio Tracker L1 (wiol1)
-./build.sh rak4631           # one board: wiol1 rak4631 nrf52wio t096 s3wio wsl3
+./build.sh rak4631           # one board: wiol1 rak4631 nrf52wio t096 thinknode_m1 s3wio wsl3 v4r8 v4 v3 station_g2 thinknode_m5
 ./build.sh all               # every board, continuing past failures
 ./build.sh rak4631 -p        # pristine build
 ./build.sh bump              # raise the version, to test an OTA update

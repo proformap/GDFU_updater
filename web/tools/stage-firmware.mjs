@@ -85,7 +85,7 @@ export const USB_METHODS = {
   rak4631: "nordic-serial-dfu",
 
   /* The Espressif ROM loader, on every ESP32-S3 board: the XIAO ESP32S3 and
-   * the Heltec V4 over their USB-Serial-JTAG, the Heltec Wireless Stick Lite
+   * the Heltec V4 and the B&Q Station G2 over their USB-Serial-JTAG, the Heltec Wireless Stick Lite
    * V3 and WiFi LoRa 32 V3 through a CP2102 UART bridge. The reset wiring differs and esptool.js
    * picks it from the port's USB vendor id; the protocol and the artifacts
    * are the same. None has a single-file image: see PART_LAYOUT. */
@@ -94,6 +94,10 @@ export const USB_METHODS = {
   heltec_wifi_lora32_v4_r8: "esptool",
   heltec_wifi_lora32_v4: "esptool",
   heltec_wifi_lora32_v3: "esptool",
+  station_g2: "esptool",
+  /* 4 MB of flash: its own table (esp32s3_4mb_partitions.dtsi), same two
+   * offsets. Reached through a CH340, reset by DTR/RTS; no BOOT key on the case. */
+  thinknode_m5: "esptool",
 
   /* Seeed's build of the same bootloader (OTAFIX 0.9.2, S140 7.3.0), so the
    * XIAO's addresses. */
@@ -103,6 +107,11 @@ export const USB_METHODS = {
    * the bootloader), S140 6.1.1, so the RAK4631's 0x26000. No MCUboot on this
    * board: merged.hex is the application alone, and there is no OTA image. */
   heltec_t096: "nordic-serial-dfu",
+
+  /* Elecrow's build of it (USB "ELECROW PCA10056", 239A:00DA in the
+   * bootloader), S140 6.1.1, so the RAK4631's 0x26000, with MCUboot there
+   * (the 2 MB QSPI flash holds the packages, as on the Wio Tracker L1). */
+  thinknode_m1: "nordic-serial-dfu",
 };
 
 /** The board *name* out of a full target: "xiao_ble/nrf52840" -> "xiao_ble". */
@@ -142,6 +151,9 @@ export function usbMethod(target) {
  * The ESP32-S3 boards share one partition table (esp32s3_partitions.dtsi),
  * and an S3 loads its second-stage bootloader from 0x0. Both Heltec V4 boards
  * grow the last partition (LittleFS) to their 16 MB, which moves no offset here.
+ * The ThinkNode M5 has 4 MB, which that table does not fit: it has a table
+ * of its own (esp32s3_4mb_partitions.dtsi, smaller slots) that keeps MCUboot
+ * at 0x0 and slot0 at 0x20000, and is held to its own file below.
  */
 const ESP32S3_PARTS = {
   dtsi: "updater/esp32s3_partitions.dtsi",
@@ -153,12 +165,19 @@ const ESP32S3_PARTS = {
   ],
 };
 
+const ESP32S3_4MB_PARTS = {
+  dtsi: "updater/esp32s3_4mb_partitions.dtsi",
+  parts: ESP32S3_PARTS.parts,
+};
+
 export const PART_LAYOUT = {
   xiao_esp32s3: ESP32S3_PARTS,
   heltec_wireless_stick_lite_v3: ESP32S3_PARTS,
   heltec_wifi_lora32_v4_r8: ESP32S3_PARTS,
   heltec_wifi_lora32_v4: ESP32S3_PARTS,
   heltec_wifi_lora32_v3: ESP32S3_PARTS,
+  station_g2: ESP32S3_PARTS,
+  thinknode_m5: ESP32S3_4MB_PARTS,
 };
 
 /** Staged name for a build artifact, e.g. "zephyr.signed.bin" ->

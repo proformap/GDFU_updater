@@ -1,0 +1,75 @@
+/*
+ * Flash partition table for the Elecrow ThinkNode M1 (thinknode_m1/nrf52840).
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Shared by the application image and the MCUboot image (sysbuild builds
+ * MCUboot with its own devicetree; one fragment is what keeps the two
+ * agreeing about where the slots are).
+ *
+ * **MCUboot, chainloaded**, as on the Wio Tracker L1: the board has a 2 MB
+ * MX25R1635F on QSPI, which holds the filesystem whole, so internal flash is
+ * free for a bootloader and two slots, and the updater can update itself
+ * over Bluetooth. The UF2 bootloader stays as the recovery path.
+ *
+ * The numbers are the L1's table moved down one page: Elecrow's bootloader
+ * is built against S140 6.1.1 (MeshCore's and Meshtastic's board JSON:
+ * sd_fwid 0x00B6, nrf52840_s140_v6.ld), so it hands the application
+ * everything from 0x26000, not 0x27000. It is the table the RAK4631 used
+ * while it still had MCUboot (git d9e4003^:updater/rak4631_partitions.dtsi).
+ *
+ *   0x000000  152K  SoftDevice S140 6.1.1   (MBR + SD, the bootloader's)
+ *   0x026000   40K  boot_partition          MCUboot
+ *   0x030000  388K  slot0_partition         image-0
+ *   0x091000  388K  slot1_partition         image-1
+ *   0x0F2000    8K  (slack: two equal page-aligned slots)
+ *   0x0F4000   48K  the UF2 bootloader      untouched
+ *
+ * nordic-dfu-serial.js's BOOTLOADERS entry is held to boot_partition's
+ * address by nordic-dfu-serial.test.mjs, and build.yml's low/slot0 by
+ * stage-firmware.test.mjs.
+ *
+ * `boot_partition` is deleted and redefined: the stock table gives that
+ * label to the UF2 bootloader at 0xF4000, and MCUboot links wherever the
+ * label points.
+ */
+
+/delete-node/ &reserved_partition_0;
+/delete-node/ &code_partition;
+/delete-node/ &storage_partition;
+/delete-node/ &boot_partition;
+
+&flash0 {
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		softdevice_partition: partition@0 {
+			label = "softdevice";
+			read-only;
+			reg = <0x00000000 0x00026000>;
+		};
+
+		boot_partition: partition@26000 {
+			label = "mcuboot";
+			reg = <0x00026000 DT_SIZE_K(40)>;
+		};
+
+		slot0_partition: partition@30000 {
+			label = "image-0";
+			reg = <0x00030000 DT_SIZE_K(388)>;
+		};
+
+		slot1_partition: partition@91000 {
+			label = "image-1";
+			reg = <0x00091000 DT_SIZE_K(388)>;
+		};
+
+		uf2_boot_partition: partition@f4000 {
+			label = "uf2";
+			read-only;
+			reg = <0x000f4000 DT_SIZE_K(48)>;
+		};
+	};
+};

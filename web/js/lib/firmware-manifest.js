@@ -101,8 +101,11 @@ export const BOARD_LABELS = {
   heltec_wifi_lora32_v4_r8: "Heltec WiFi LoRa 32 V4 (R8)",
   heltec_wifi_lora32_v4: "Heltec WiFi LoRa 32 V4",
   heltec_wifi_lora32_v3: "Heltec WiFi LoRa 32 V3",
+  station_g2: "B&Q Station G2",
   rak4631: "RAK4631",
   heltec_t096: "Heltec T096",
+  thinknode_m1: "Elecrow ThinkNode M1",
+  thinknode_m5: "Elecrow ThinkNode M5",
 };
 
 export const boardName = (target) => String(target ?? "").split("/")[0];

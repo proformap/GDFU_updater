@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  A larger monochrome panel shown as a smaller 1-bit display, scaled up.
+
+  ui.c lays out 21 x 8 characters of a 6x8 font for a 128x64 OLED. On the
+  ThinkNode M1's 1.54" 200x200 e-paper that grid, unscaled, is 0.8 mm per
+  character. This presents a `width` x `height` MONO01 display (row-major,
+  LSB first, 1 = black) and draws every frame onto the whole panel, scaled
+  by the largest factor that fits both axes (nearest neighbour; 1.5625 for
+  128 -> 200), centred. MeshCore's e-paper UI scales by the same factor.
+
+  Each write keeps a copy of this display's frame, renders the panel's
+  whole frame from it and makes one write to the panel, so on an e-paper
+  one write is one refresh. Blanking is passed through, and the panel's
+  SCREEN_INFO_EPD flag is reported, so ui.c can tell it is on e-paper.
+
+  The panel must be monochrome and row-major (for the SSD16xx: a rotation
+  of 90 or 270); init fails, with a log line, otherwise.
+
+compatible: "gdfu,mono-scale"
+
+# For zephyr,deferred-init (the M1 brings it up from ui.c's thread).
+include: base.yaml
+
+properties:
+  panel:
+    type: phandle
+    required: true
+    description: The monochrome panel underneath (e.g. solomon,ssd1681).
+
+  width:
+    type: int
+    required: true
+    description: Width of the display this presents, in pixels.
+
+  height:
+    type: int
+    required: true
+    description: Height of the display this presents, in pixels.

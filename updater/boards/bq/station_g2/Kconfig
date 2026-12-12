@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# As upstream's heltec_wifi_lora32_v3: the system heap the board's drivers
+# expect on top of whatever the application asks for.
+
+config HEAP_MEM_POOL_ADD_SIZE_BOARD
+	int
+	default 4096 if BOARD_STATION_G2_ESP32S3_PROCPU

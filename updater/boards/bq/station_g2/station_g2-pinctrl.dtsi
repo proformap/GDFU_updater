@@ -1,0 +1,44 @@
+/*
+ * B&Q Consulting Station G2 — pin control.
+ *
+ * Pins from MeshCore's variants/station_g2/platformio.ini and Meshtastic's
+ * variants/esp32s3/station-common/station_common.h (they agree):
+ * I2C0 to the OLED and the GROVE/QWIIC sockets, SPI2 to the SX1262.
+ * No UART is described: the console is USB-Serial-JTAG, and the board has
+ * no UART bridge.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/pinctrl/esp-pinctrl-common.h>
+#include <zephyr/dt-bindings/pinctrl/esp32s3-pinctrl.h>
+#include <zephyr/dt-bindings/pinctrl/esp32s3-gpio-sigmap.h>
+
+&pinctrl {
+	/* SH1106 OLED and the two I2C sockets. SDA 5, SCL 6 (MeshCore
+	 * PIN_BOARD_SDA/SCL, Meshtastic I2C_SDA/I2C_SCL). The internal pull-ups
+	 * are on as well: on the Heltec V3 a bus without them stuck after the
+	 * first frame (notes/boards.md). */
+	i2c0_default: i2c0_default {
+		group1 {
+			pinmux = <I2C0_SDA_GPIO5>,
+				 <I2C0_SCL_GPIO6>;
+			drive-open-drain;
+			bias-pull-up;
+		};
+	};
+
+	/* SX1262. SCK 12, MISO 14, MOSI 13 (MeshCore P_LORA_SCLK/MISO/MOSI,
+	 * Meshtastic LORA_SCK/MISO/MOSI). */
+	spim2_default: spim2_default {
+		group1 {
+			pinmux = <SPIM2_MISO_GPIO14>,
+				 <SPIM2_SCLK_GPIO12>;
+		};
+
+		group2 {
+			pinmux = <SPIM2_MOSI_GPIO13>;
+			output-low;
+		};
+	};
+};

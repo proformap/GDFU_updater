@@ -237,7 +237,10 @@ export const CONFIG_SCHEMA = [
            side of the link. 10 is the protocol's default; going higher is a
            regulatory decision for your band, not a speed setting. On the Heltec
            V4 and T096 the front end adds about 10-13 dB: 10 here is roughly
-           20-23 dBm at the antenna.`,
+           20-23 dBm at the antenna. The Station G2's PA adds about 20 dB: 10 is
+           about 30-31 dBm (1 W) when the PA is powered (15 V USB-PD or a 9-19 V
+           supply), and the updater's own radio is held at 19 there, the PA's
+           limit; the target is still told the number set here.`,
   },
 
   {

@@ -246,5 +246,43 @@ if (!cc || !existsSync(join(SRC, "gdfu_frame.c"))) {
   }
 }
 
+/* --- a board's cap on its own SX1262 drive ------------------------------
+ *
+ * A board whose SX1262 feeds an external PA that 22 dBm would overdrive (the
+ * B&Q Station G2: saturates at 19 dBm in) says so with
+ * `zephyr,user { sx1262-tx-power-max-dbm = <N>; }`. The driver must read
+ * that exact property and clamp every path through set_tx_power; every
+ * declared cap must leave GDFU's 10 dBm floor reachable; and the web help
+ * text must quote the cap it describes, so a changed number cannot leave the
+ * help promising the old one. */
+{
+  const { readdirSync } = await import("node:fs");
+  const radio = readFileSync(join(SRC, "sx1262_gfsk.c"), "utf8");
+  t("sx1262_gfsk.c reads zephyr,user sx1262-tx-power-max-dbm",
+    /DT_PROP_OR\(DT_PATH\(zephyr_user\), sx1262_tx_power_max_dbm, 22\)/.test(radio));
+  const setter = /int sx1262_gfsk_set_tx_power\(int8_t dbm\)\s*\{([\s\S]*?)\n\}/.exec(radio);
+  t("...and set_tx_power clamps to it before anything else",
+    !!setter && /^\s*if \(dbm > TX_POWER_MAX_DBM\)/.test(setter[1]));
+
+  const BOARDS = join(WEB, "..", "updater", "boards");
+  const help = readFileSync(join(WEB, "js", "lib", "config-file.js"), "utf8");
+  const caps = readdirSync(BOARDS).filter(n => n.endsWith(".overlay")).map(n => {
+    const src = readFileSync(join(BOARDS, n), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const m = /sx1262-tx-power-max-dbm\s*=\s*<\s*(\d+)\s*>/.exec(src);
+    return m ? [n, Number(m[1])] : null;
+  }).filter(Boolean);
+  t("at least one board declares a cap (the Station G2)",
+    caps.some(([n]) => n.startsWith("station_g2_")), caps.map(c => c.join("=")).join(", "));
+  for (const [n, cap] of caps) {
+    t(`${n}: cap ${cap} keeps the ${C.ranges?.tx_power_min ?? 10} dBm floor reachable and is below 22`,
+      cap >= 10 && cap < 22);
+  }
+  const g2 = caps.find(([n]) => n.startsWith("station_g2_"));
+  if (g2) {
+    t(`gdfu_tx_power help quotes the Station G2 cap (${g2[1]})`,
+      new RegExp(`Station G2[\\s\\S]{0,400}held at ${g2[1]}`).test(help));
+  }
+}
+
 console.log(bad ? `\n${bad} FAILURES` : "\nall gdfu tests passed");
 process.exit(bad ? 1 : 0);

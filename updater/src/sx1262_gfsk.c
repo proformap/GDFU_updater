@@ -258,8 +258,31 @@ static int pins_init(void)
 
 /* ---- Public ------------------------------------------------------------ */
 
+/*
+ * A board whose SX1262 drives an external PA that a full 22 dBm would
+ * overdrive caps its own radio here: `zephyr,user { sx1262-tx-power-max-dbm
+ * = <19>; }` (the B&Q Station G2, whose PA saturates at 19 dBm in; B&Q,
+ * MeshCore and Meshtastic all stop there). Only this radio is capped:
+ * `gdfu_tx_power` is still sent to the target unchanged, because the target
+ * applies it to its own front end. Boards without the property keep 22.
+ */
+#define TX_POWER_MAX_DBM DT_PROP_OR(DT_PATH(zephyr_user), sx1262_tx_power_max_dbm, 22)
+
+BUILD_ASSERT(TX_POWER_MAX_DBM >= 10 && TX_POWER_MAX_DBM <= 22,
+	     "sx1262-tx-power-max-dbm must leave GDFU's 10 dBm floor reachable");
+
 int sx1262_gfsk_set_tx_power(int8_t dbm)
 {
+	if (dbm > TX_POWER_MAX_DBM) {
+		static bool warned;
+
+		if (!warned) {
+			LOG_WRN("TX power %d dBm capped at %d dBm on this board "
+				"(external PA input limit)", dbm, TX_POWER_MAX_DBM);
+			warned = true;
+		}
+		dbm = TX_POWER_MAX_DBM;
+	}
 	if (dbm > 22) dbm = 22;
 	if (dbm < -9) dbm = -9;
 	/* 0x04 = 200 µs ramp, as the target uses. */
@@ -372,7 +395,7 @@ int sx1262_gfsk_init(uint32_t freq_hz, int8_t tx_dbm)
 		return -EIO;
 	}
 	LOG_INF("SX1262 GFSK ready: %u.%03u MHz, %d dBm", freq_hz / 1000000u,
-		(freq_hz / 1000u) % 1000u, tx_dbm);
+		(freq_hz / 1000u) % 1000u, MIN(tx_dbm, TX_POWER_MAX_DBM));
 	return 0;
 }
 

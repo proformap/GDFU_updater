@@ -1,0 +1,15 @@
+identifier: thinknode_m1/nrf52840
+name: Elecrow ThinkNode M1
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+ram: 256
+flash: 1024
+supported:
+  - adc
+  - ble
+  - gpio
+  - spi
+  - usb_device
+vendor: elecrow

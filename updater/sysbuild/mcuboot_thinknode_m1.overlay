@@ -1,0 +1,15 @@
+/*
+ * Devicetree overlay for the MCUboot image on thinknode_m1.
+ *
+ * Selected by updater/sysbuild/CMakeLists.txt. Same two jobs as the Wio
+ * Tracker L1's: give the bootloader the partition table the application
+ * uses, and link it into boot_partition (0x26000, above Elecrow's S140
+ * 6.1.1) rather than wherever the board's `zephyr,code-partition` points.
+ */
+#include "../thinknode_m1_partitions.dtsi"
+
+/ {
+	chosen {
+		zephyr,code-partition = &boot_partition;
+	};
+};

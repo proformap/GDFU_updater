@@ -514,6 +514,7 @@ t("STAGED_PART_NAME is derived from PART_LAYOUT",
         wio_tracker_l1: "updater/nrf52840_partitions.dtsi",
         rak4631: "updater/rak4631_partitions.dtsi",
         heltec_t096: "updater/heltec_t096_partitions.dtsi",
+        thinknode_m1: "updater/thinknode_m1_partitions.dtsi",
       };
       /* An address for `<name>_partition`, written either way. Returns null
        * when the fragment does not set it at all — which is a legitimate

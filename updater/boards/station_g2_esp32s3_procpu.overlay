@@ -1,0 +1,78 @@
+/*
+ * B&Q Consulting Station G2 (`station_g2/esp32s3/procpu`).
+ *
+ * The board itself (radio, OLED, button) is this repo's custom board in
+ * boards/bq/station_g2/. This file adds what is the application's choice
+ * rather than the hardware's:
+ *
+ *   - the shared ESP32-S3 partition table, with LittleFS grown to the end of
+ *     the 16 MB part (every other offset unchanged, so PART_LAYOUT and the
+ *     flasher are the same as the 8 MB boards);
+ *   - the cap on the SX1262's own drive, so the PA is never overdriven;
+ *   - the statement that there is no LED for led.c to drive;
+ *   - the one-button input model for ui.c.
+ *
+ * No `battery-voltage` alias: the board has no battery and no sense divider.
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+#include "../common.dtsi"
+#include "../esp32s3_partitions.dtsi"
+
+/ {
+	chosen {
+		/* The application lives in slot0; MCUboot's own image overrides
+		 * this to boot_partition. */
+		zephyr,code-partition = &slot0_partition;
+	};
+
+	zephyr,user {
+		/*
+		 * The SX1262 feeds a PA with ~20 dB of gain that saturates at
+		 * 19 dBm in (B&Q's conduction test: 19 dBm -> 36.5 dBm at
+		 * 915 MHz, 37 dBm at 868; MeshCore MAX_LORA_TX_POWER=19 "max
+		 * output without burning out the PA"; Meshtastic
+		 * SX126X_MAX_POWER 19). gdfu_tx_power goes to 22, so this radio
+		 * is capped here; the value sent to the target is not changed.
+		 * GDFU's floor, 10 dBm, is well inside it: ~30 dBm (1 W) at the
+		 * SMA at 915 MHz, ~31 dBm at 868 (B&Q's table), when the PA is
+		 * powered.
+		 */
+		sx1262-tx-power-max-dbm = <19>;
+
+		/* Its three LEDs show the power rails and are wired to them;
+		 * none is on a GPIO (MeshCore's commented-out P_LORA_TX_LED=35
+		 * is an octal-PSRAM pad on this SoC). The display is the
+		 * status indicator. See led.c. */
+		no-status-led;
+	};
+
+	/*
+	 * One key, two actions. ui.c takes the one-button model when an
+	 * enabled `zephyr,input-longpress` node exists, and reads its short and
+	 * long codes from here, so nothing is named twice:
+	 *
+	 *   short press (released before 600 ms)  -> next item, wrapping
+	 *   long press  (held 600 ms)             -> select
+	 *
+	 * The long code is reported the moment 600 ms is reached, before the
+	 * release, so the screen changes under the finger.
+	 */
+	ui_longpress: ui-longpress {
+		compatible = "zephyr,input-longpress";
+		input = <&buttons>;
+		input-codes = <INPUT_KEY_0>;
+		short-codes = <INPUT_KEY_DOWN>;
+		long-codes = <INPUT_KEY_ENTER>;
+		long-delay-ms = <600>;
+	};
+};
+
+/* 16 MB part; the shared table ends at 8 MB. LittleFS is last, so it grows
+ * to the end of flash without moving anything else: 0x3B0000 + 12608 KB =
+ * 16 MB. The MCUboot overlay says the same, so the two images still read
+ * one table. */
+&lfs_partition {
+	reg = <0x003b0000 DT_SIZE_K(12608)>;
+};

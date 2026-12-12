@@ -1,0 +1,365 @@
+/*
+ * Elecrow ThinkNode M5 — ESP32-S3R8 + 4 MB flash + SX1262 + 1.54" 200x200
+ * SSD1681 e-paper + two side keys + PCA9557 I/O expander + CH340 USB-UART.
+ *
+ * Not in the pinned Zephyr tree. Laid out like this repo's
+ * bq/station_g2 board (same SoC), cut to what the updater drives. Pins:
+ * MeshCore variants/thinknode_m5 (platformio.ini, variant.h,
+ * ThinknodeM5Board.cpp, target.cpp) and Meshtastic
+ * variants/esp32s3/ELECROW-ThinkNode-M5 (variant.h, variant.cpp,
+ * nicheGraphics.h), which agree on every pin described here; part names,
+ * memory and buttons from Elecrow's ThinkNode M5 user manual. ZephCore has
+ * no M5. No schematic was read.
+ *
+ * The partition table is NOT here: it comes from
+ * updater/esp32s3_4mb_partitions.dtsi via the application overlay and the
+ * MCUboot overlay, so both images read one table. The vendor 4 MB table is
+ * included only so the board builds standalone.
+ *
+ * Not described, so left at their reset state:
+ *   - GPS (v1.0 L76K / v2.0 AG3352; UART 19/20, GPIO10/11/13, expander IO7
+ *     tells the revision). Its supply is the expander's PWR_EN, shared with
+ *     the radio and the e-paper, so it cannot be switched off alone, and
+ *     GPIO10 means opposite things on the two revisions (Meshtastic: "v1.0:
+ *     must stay an input"). The case's GPS slide switch turns it off.
+ *   - the PCF8563 RTC and sensor bus (I2C, SDA 2 / SCL 1), external power
+ *     sense (GPIO12), the red power LED and its LED-supply enable (expander
+ *     IO3 / IO2, which Meshtastic holds low; the charger blinks the red LED).
+ *   - WiFi.
+ *
+ * GPIO32..53 are `gpio1` pins 0..21. The octal PSRAM in the package takes
+ * GPIO33..37; no pin used here is among them.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+
+#include <espressif/esp32s3/esp32s3_r8.dtsi>
+#include "thinknode_m5-pinctrl.dtsi"
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/lora/sx126x.h>
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <espressif/partitions_0x0_amp_4M.dtsi>
+
+/* 4 MB external part (esptool on this unit: JEDEC 46/4016, quad, 3.3 V;
+ * Elecrow: "4M Flash"). esp32s3_r8.dtsi says nothing about flash. The flash
+ * size in the image header comes from this node, and MCUboot's header is
+ * the one the flash driver believes, so it is stated here once for both
+ * images. */
+&flash0 {
+	reg = <0x0 DT_SIZE_M(4)>;
+};
+
+/ {
+	model = "Elecrow ThinkNode M5 PROCPU";
+	compatible = "elecrow,thinknode-m5";
+
+	aliases {
+		uart-0 = &uart0;
+		i2c-1 = &i2c1;
+		lora0 = &lora0;
+		sw0 = &next_button;
+		watchdog0 = &wdt0;
+	};
+
+	chosen {
+		zephyr,sram = &sram1;
+		/* UART0 through the CH340 (USB 1a86:7522). */
+		zephyr,console = &uart0;
+		zephyr,shell-uart = &uart0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &slot0_partition;
+		zephyr,bt-hci = &esp32_bt_hci;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		/* The blue "GPS/LoRa status" LED, expander IO1, active high
+		 * (MeshCore EXP_PIN_LED, driven HIGH around each transmission;
+		 * Meshtastic PCA_LED_NOTIFICATION, "the Blue LED"). Its supply is
+		 * VBUS OR'd with expander IO2 (Meshtastic PCA_LED_ENABLE), which
+		 * both vendors leave low, so on battery alone it may stay dark. */
+		notify_led: led_0 {
+			gpios = <&pca9557 1 GPIO_ACTIVE_HIGH>;
+			label = "Status LED (blue)";
+		};
+	};
+
+	/*
+	 * Two keys on the side, to GND, internal pull-ups (Meshtastic
+	 * BUTTON_NEED_PULLUP; MeshCore MomentaryButton(pin, 1000, true) =
+	 * active low with INPUT_PULLUP). Elecrow's manual names them by the
+	 * stock firmware's use. The application overlay gives them the
+	 * ThinkNode M1's model: the next-page key taps/holds, the other
+	 * selects in one press.
+	 *
+	 * The reset key is presumably the ESP32's EN. Elecrow's manual lists
+	 * no BOOT key, and neither side key is GPIO0, so from outside the case
+	 * download mode is reached through the CH340's DTR/RTS (which worked
+	 * on the unit here).
+	 */
+	buttons: buttons {
+		compatible = "gpio-keys";
+
+		/* GPIO21: "Next Page Button" (manual: click = next page, hold
+		 * 1 s = confirm). MeshCore PIN_USER_BTN, Meshtastic PIN_BUTTON1
+		 * ("bottom side button"). */
+		next_button: button_0 {
+			gpios = <&gpio0 21 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_0>;
+			label = "Next Page Button";
+		};
+
+		/* GPIO14: "Previous Page Button" (top side). MeshCore
+		 * PIN_BUTTON2 / BACKLIGHT_BTN (its variant.h also calls it
+		 * PIN_PWRBTN), Meshtastic PIN_BUTTON2 (front light). Here:
+		 * select, the long code of the key above. */
+		prev_button: button_1 {
+			gpios = <&gpio0 14 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			zephyr,code = <INPUT_KEY_ENTER>;
+			label = "Previous Page Button";
+		};
+	};
+
+	/*
+	 * Battery: GPIO8 (ADC1 channel 7, which the devicetree labels
+	 * `&adc0`), behind a 2:1 divider (Meshtastic BATTERY_PIN 8,
+	 * ADC_CHANNEL_7, ADC_MULTIPLIER 2.0; MeshCore PIN_VBAT_READ 8 with an
+	 * empirical 2.11). The resistor values are not published: equal
+	 * values stand for Meshtastic's ratio. If the reading is ~5% low
+	 * against a meter, MeshCore's 2.11 is the better ratio. No gate.
+	 */
+	vbatt: vbatt {
+		compatible = "voltage-divider";
+		io-channels = <&adc0 7>;
+		output-ohms = <100000>;
+		full-ohms = <200000>;
+		/* adc_esp32 refuses a sequence with `calibrate` set (-ENOTSUP);
+		 * it applies the eFuse calibration itself. */
+		skip-calibration;
+	};
+
+	/* MIPI-DBI over SPI3 for the SSD1681 (GxEPD2_154_D67 in MeshCore,
+	 * GDEY0154D67 in Meshtastic: the ThinkNode M1's panel). D/C GPIO40,
+	 * RESET GPIO41 active low, BUSY GPIO42 active high, CS GPIO39 (on the
+	 * SPI node). MeshCore: PIN_DISPLAY_DC/RST/BUSY/CS; Meshtastic:
+	 * PIN_EINK_DC/RES/BUSY/CS. */
+	epd_dbi: mipi_dbi {
+		compatible = "zephyr,mipi-dbi-spi";
+		spi-dev = <&spi3>;
+		dc-gpios = <&gpio1 8 GPIO_ACTIVE_HIGH>;		/* GPIO40 */
+		reset-gpios = <&gpio1 9 GPIO_ACTIVE_LOW>;	/* GPIO41 */
+		write-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* As the ThinkNode M1 (same panel, same driver): rotation 270
+		 * (MeshCore drives both boards' panels at GxEPD2 rotation
+		 * 4 = 0), tssv and border waveforms from ZephCore's M1, OTP
+		 * waveforms, and the empty `partial` node that turns partial
+		 * refresh on. */
+		epd: ssd16xxfb@0 {
+			compatible = "solomon,ssd1681";
+			reg = <0>;
+			mipi-max-frequency = <4000000>;
+			width = <200>;
+			height = <200>;
+			rotation = <270>;
+			busy-gpios = <&gpio1 10 GPIO_ACTIVE_HIGH>;	/* GPIO42 */
+			tssv = <0x80>;
+
+			full {
+				border-waveform = <0x05>;
+			};
+
+			partial {
+				border-waveform = <0x80>;
+			};
+		};
+	};
+};
+
+&gpio0 {
+	status = "okay";
+
+	/* GPIO9: the buzzer (MeshCore/Meshtastic PIN_BUZZER). Held low so a
+	 * floating pin cannot make it click. */
+	buzzer-hog {
+		gpio-hog;
+		gpios = <9 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "buzzer";
+	};
+};
+
+&gpio1 {
+	status = "okay";
+
+	/* GPIO46: the radio's enable (MeshCore P_LORA_EN, driven HIGH in
+	 * radio_init(), and PIN_VEXT_EN active HIGH; Meshtastic
+	 * SX126X_POWER_EN). The updater never powers the radio down: a hog.
+	 * GPIO46 is a strap, read at reset before this runs. */
+	lora-en-hog {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "lora-en";
+	};
+};
+
+&uart0 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&uart0_default>;
+	pinctrl-names = "default";
+};
+
+&i2c1 {
+	status = "okay";
+	clock-frequency = <I2C_BITRATE_STANDARD>;
+	pinctrl-0 = <&i2c1_default>;
+	pinctrl-names = "default";
+
+	/*
+	 * PCA9557 at 0x18 (MeshCore `PCA9557 expander(0x18, &Wire1)`,
+	 * Meshtastic `PCA9557 io(0x18, &Wire1)`). Zephyr has no PCA9557
+	 * compatible; its register map (input 0, output 1, polarity 2,
+	 * config 3, 8 lines) is the PCA9538's, which the pca_series driver
+	 * handles. The PCA9557's own power-on polarity of 0xF0 differs, but
+	 * the driver writes polarity 0 at init and only inputs see it.
+	 *
+	 * Its lines here, all held by hogs (the board's Kconfig.defconfig
+	 * orders the expander and the hogs after the I2C bus):
+	 */
+	pca9557: gpio@18 {
+		compatible = "nxp,pca9538";
+		reg = <0x18>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <8>;
+
+		/* IO4: PWR_EN, "controls power for all peripherals (eink + GPS
+		 * + LoRa + Sensor)" (Meshtastic PCA_PIN_POWER_EN, HIGH at boot;
+		 * MeshCore EXP_PIN_POWER "eink", HIGH). Without it neither the
+		 * radio nor the panel answers. */
+		periph-power-hog {
+			gpio-hog;
+			gpios = <4 GPIO_ACTIVE_HIGH>;
+			output-high;
+			line-name = "periph-power";
+		};
+
+		/* IO5: the e-paper's front light (Meshtastic PCA_PIN_EINK_EN,
+		 * "really just backlight power"; MeshCore EXP_PIN_BACKLIGHT,
+		 * LOW at boot). Off: an e-paper needs no light to be read. */
+		frontlight-hog {
+			gpio-hog;
+			gpios = <5 GPIO_ACTIVE_HIGH>;
+			output-low;
+			line-name = "frontlight";
+		};
+
+		/* IO2: the LED supply enable, and IO3: the red LED. Both low,
+		 * as Meshtastic's earlyInitVariant() leaves them. */
+		led-enable-hog {
+			gpio-hog;
+			gpios = <2 GPIO_ACTIVE_HIGH>;
+			output-low;
+			line-name = "led-enable";
+		};
+
+		red-led-hog {
+			gpio-hog;
+			gpios = <3 GPIO_ACTIVE_HIGH>;
+			output-low;
+			line-name = "red-led";
+		};
+	};
+};
+
+&adc0 {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* 12 dB attenuation (ADC_GAIN_1_4, ~0..3.1 V): a full cell gives
+	 * 2.1 V at the pin through the 2:1 divider (MeshCore ADC_11db). */
+	channel@7 {
+		reg = <7>;
+		zephyr,gain = "ADC_GAIN_1_4";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+		zephyr,resolution = <12>;
+	};
+};
+
+&spi2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+	pinctrl-0 = <&spim2_default>;
+	pinctrl-names = "default";
+
+	cs-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;		/* NSS, GPIO17 */
+
+	/*
+	 * SX1262. DIO2 is the RF switch (both sources); no RXEN/TXEN or front
+	 * end. TCXO on DIO3 at **3.3 V**: MeshCore SX126X_DIO3_TCXO_VOLTAGE=3.3
+	 * and Meshtastic the same (unlike the M1, where they differ).
+	 */
+	lora0: modem@0 {
+		compatible = "semtech,sx1262";
+		reg = <0>;
+		reset-gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;		/* GPIO6 */
+		busy-gpios = <&gpio0 5 GPIO_ACTIVE_HIGH>;		/* GPIO5 */
+		dio1-gpios = <&gpio0 4 (GPIO_PULL_DOWN | GPIO_ACTIVE_HIGH)>;	/* GPIO4 */
+		dio2-tx-enable;
+		dio3-tcxo-voltage = <SX126X_DIO3_TCXO_3V3>;
+		/* 5 ms: the SX1262 drops the TCXO in STDBY_RC, so this is paid
+		 * on every TX->RX turn; 10 ms missed prompt ACKs on the XIAO. */
+		tcxo-power-startup-delay-ms = <5>;
+		rx-boosted;
+		spi-max-frequency = <4000000>;
+	};
+};
+
+/* The display bus, write-only. CS GPIO39. */
+&spi3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+	pinctrl-0 = <&spim3_default>;
+	pinctrl-names = "default";
+
+	cs-gpios = <&gpio1 7 GPIO_ACTIVE_LOW>;		/* GPIO39 */
+};
+
+&timer0 {
+	status = "okay";
+};
+
+&timer1 {
+	status = "okay";
+};
+
+&timer2 {
+	status = "okay";
+};
+
+&timer3 {
+	status = "okay";
+};
+
+&wdt0 {
+	status = "okay";
+};
+
+&trng0 {
+	status = "okay";
+};
+
+&esp32_bt_hci {
+	status = "okay";
+};

@@ -1,0 +1,12 @@
+# B&Q Consulting Station G2 (ESP32-S3R8, 16 MB flash, SX1262 + 35 dBm PA
+# + LNA, 1.3" SH1106 OLED, one user button).
+#
+# Not in the pinned Zephyr tree, so it is a custom board here, laid out like
+# heltec_wifi_lora32_v4_r8. Named `station_g2`, never plain "g2": other
+# vendors sell boards called G2. See notes/boards.md, "B&Q Station G2".
+board:
+  name: station_g2
+  full_name: B&Q Consulting Station G2
+  vendor: bq
+  socs:
+    - name: esp32s3

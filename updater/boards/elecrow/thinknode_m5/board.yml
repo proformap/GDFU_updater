@@ -1,0 +1,14 @@
+# Elecrow ThinkNode M5 (ESP32-S3R8, 4 MB flash, SX1262, 1.54" 200x200
+# SSD1681 e-paper, two side keys, PCA9557 I2C GPIO expander, CH340 USB-UART).
+#
+# Not in the pinned Zephyr tree, so it is a custom board here, laid out like
+# bq/station_g2 (same SoC). Pins from MeshCore's variants/thinknode_m5 and
+# Meshtastic's variants/esp32s3/ELECROW-ThinkNode-M5, which agree; ZephCore
+# has no M5. Cut to what the updater drives. Details: notes/boards.md,
+# "Elecrow ThinkNode M5".
+board:
+  name: thinknode_m5
+  full_name: Elecrow ThinkNode M5
+  vendor: elecrow
+  socs:
+    - name: esp32s3

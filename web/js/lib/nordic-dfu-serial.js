@@ -42,7 +42,7 @@
  * whole protocol against a fake bootloader.
  */
 
-import { sleep } from "./serial.js";
+import { sleep, SerialTimeout } from "./serial.js";
 
 /* --- protocol constants (dfu_transport_serial.py) ---------------------- */
 
@@ -62,6 +62,25 @@ const DFU_INIT_PACKET = 1;
 const DFU_START_PACKET = 3;
 const DFU_DATA_PACKET = 4;
 const DFU_STOP_DATA_PACKET = 5;
+
+/*
+ * A packet type the bootloader ignores, sent to find out whether anything on
+ * the port is a bootloader at all. The HCI layer ACKs every reliable packet
+ * on receipt, before `process_dfu_packet()` looks at the type, and that
+ * switch has no case for 9 and a do-nothing default. Seen on hardware: a
+ * Wio Tracker L1's bootloader answered it with `10 00 00 f0` (2026-12-12).
+ * An application running on the port answers nothing.
+ */
+const DFU_PROBE_PACKET = 9;
+
+/** How long to wait for that ACK. The bootloader answers in milliseconds;
+ *  an application never does, and this is how long it takes to find out. */
+export const PROBE_TIMEOUT_MS = 400;
+
+/** Tries before deciding nothing is there. More than one because a
+ *  bootloader left mid-frame by an interrupted transfer was seen to miss the
+ *  first probe after the port opened and answer the second. */
+export const PROBE_ATTEMPTS = 3;
 
 /** Update modes are a bit field; 4 is "application". */
 export const DFU_UPDATE_MODE_APP = 4;
@@ -159,6 +178,11 @@ export const BOOTLOADERS = {
    * 239A:0071) and flashed at 0x26000; it boots. heltec_t096_partitions.dtsi
    * has no MCUboot, so this is where the application itself starts. */
   heltec_t096: bootloader(0x26000, "S140 6.1.1"),
+  /* Elecrow's build (USB "ELECROW PCA10056", 239A:00DA), S140 6.1.1 per
+   * MeshCore's and Meshtastic's board JSON (sd_fwid 0x00B6) and Elecrow's
+   * OTAFIX package (sd_size 151016). thinknode_m1_partitions.dtsi starts
+   * MCUboot here. */
+  thinknode_m1: bootloader(0x26000, "S140 6.1.1"),
 };
 
 export const boardName = (target) => String(target ?? "").split("/")[0];
@@ -348,11 +372,9 @@ const concat = (...parts) => {
  * reboots with a magic byte in GPREGRET.
  *
  * **Nothing in Zephyr does this**, so the firmware in this repo implements it
- * — `updater/src/usb_dfu_touch.c`. Which means the button is only as good as
- * what is on the board: a XIAO nRF52840 running something else, or a build
- * from before that file existed, will sit there at 1200 baud and ignore it.
- * There is no acknowledgement to wait for and nothing to detect, so the caller
- * cannot report success — only that the request was sent.
+ * — `updater/src/usb_dfu_touch.c`. MeshCore's Arduino builds get it from the
+ * Adafruit core. Something else on the board may ignore it. There is no
+ * acknowledgement; the caller finds out by probing whatever port appears.
  *
  * The port is taken and released rather than reused because the device
  * re-enumerates as the bootloader: a different USB device, and not one this
@@ -368,14 +390,37 @@ export async function touchReset(port, { openMs = 100, rebootMs = 1500 } = {}) {
 }
 
 /*
- * Why the touch is a button and not a step inside flashing.
- *
- * When it works it re-enumerates the USB device, and the Web Serial port we
- * were handed does not survive that — so it cannot be folded into the flashing
- * sequence, which needs a live port immediately afterwards. As its own button
- * the re-enumeration is expected: the user picks the bootloader's port next,
- * exactly as they would after a double-tap of RESET.
+ * The touch is a step inside flashing, not a button of its own: the flasher
+ * probes the port it was given, touches it when no bootloader answers, then
+ * takes the bootloader's port from `waitForNewPort()` — or, the first time,
+ * when the browser has no permission for that device yet, asks the user to
+ * pick it once.
  */
+
+/**
+ * Wait for the bootloader's port to appear after a touch.
+ *
+ * The bootloader is a different USB device from the application (another
+ * product ID), so the port we touched is gone and a new one arrives. Web
+ * Serial only hands over ports this origin already has permission for: from
+ * the second time on, Chrome remembers the bootloader and this finds it with
+ * no prompt. The first time it finds nothing, and the user picks it once.
+ *
+ * `before` is `getPorts()` from just before the touch. Only a port missing
+ * from it counts, so another board this origin was once allowed to use, and
+ * happens to be plugged in, is not mistaken for the bootloader.
+ */
+export async function waitForNewPort(before, { timeoutMs = 6000, serial = globalThis.navigator?.serial } = {}) {
+  if (!serial?.getPorts) return null;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await sleep(250);
+    const found = (await serial.getPorts())
+      .find(p => !before.includes(p) && p.connected !== false);
+    if (found) return found;
+  }
+  return null;
+}
 
 export class NordicSerialDfu {
   /**
@@ -436,6 +481,44 @@ export class NordicSerialDfu {
     }
     this.lastAck = ack;
     return ack;
+  }
+
+  /**
+   * Is a bootloader listening on this link? True on an ACK, false on silence.
+   *
+   * Uses the same sequence counter as the transfer that follows, and has to:
+   * the bootloader drops a packet that repeats the last sequence number as a
+   * retransmission (ACKing it anyway), so a START sent at a sequence the
+   * probe already used would be acknowledged and silently never processed.
+   */
+  async probe(timeoutMs = PROBE_TIMEOUT_MS, attempts = PROBE_ATTEMPTS) {
+    for (let i = 1; i <= attempts; i++) {
+      if (await this.probeOnce(timeoutMs)) return true;
+    }
+    return false;
+  }
+
+  async probeOnce(timeoutMs) {
+    try {
+      const ack = await this.send(u32(DFU_PROBE_PACKET), timeoutMs, "a bootloader");
+      /*
+       * The ACK names the sequence number the bootloader expects next, and
+       * that is not always ours. A transfer that was cut off (tab closed,
+       * cable pulled) leaves the bootloader expecting where it stopped; it
+       * then takes our packets for retransmissions, ACKs them and drops
+       * them, START included. Seen on a Wio Tracker L1: "expected 1, got
+       * 0" on the first packet after an interrupted flash. So adopt its
+       * number: the next packet goes out as the one it is waiting for.
+       */
+      if (ack !== (this.seq + 1) % 8) {
+        this.log(`bootloader was mid-session (expects ${ack}); resynced`);
+      }
+      this.seq = (ack + 7) % 8;
+      return true;
+    } catch (e) {
+      if (e instanceof SerialTimeout) return false;
+      throw e;
+    }
   }
 
   /** START: declare the mode and the sizes, then wait out the erase. */
@@ -544,8 +627,8 @@ export class NordicSerialDfu {
     }
     image = padded;
 
-    this.seq = 0;
-    this.lastAck = null;
+    /* The sequence counter is *not* reset here: a probe() may already have
+     * used a number, and the bootloader remembers it. */
     this.log(`sending ${image.length} bytes to 0x${this.profile.appStart.toString(16)}`);
     /* Elapsed time is kept for the *failure* message. Every way this can go
      * wrong looks the same from here — the board stops answering — and where

@@ -1,0 +1,76 @@
+/*
+ * Elecrow ThinkNode M5 — pin control.
+ *
+ * Pins from MeshCore's variants/thinknode_m5 (platformio.ini, variant.h,
+ * ThinknodeM5Board.cpp) and Meshtastic's
+ * variants/esp32s3/ELECROW-ThinkNode-M5 (variant.h, variant.cpp,
+ * nicheGraphics.h); they agree on every pin used here.
+ *
+ *   UART0  console, to the CH340 USB-UART bridge (TX 43, RX 44)
+ *   I2C1   the PCA9557 I/O expander at 0x18 (SDA 48, SCL 47; "Wire1")
+ *   SPI2   the SX1262 (SCK 16, MOSI 15, MISO 7)
+ *   SPI3   the e-paper, write-only (SCK 38, MOSI 45), as Meshtastic puts
+ *          the panel on HSPI and the radio on FSPI: two controllers, so a
+ *          slow panel write can never hold the radio's bus
+ *
+ * The board's other I2C bus (SDA 2, SCL 1: the PCF8563 RTC and the
+ * sensor sockets) is not described; the updater uses neither.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/pinctrl/esp-pinctrl-common.h>
+#include <zephyr/dt-bindings/pinctrl/esp32s3-pinctrl.h>
+#include <zephyr/dt-bindings/pinctrl/esp32s3-gpio-sigmap.h>
+
+&pinctrl {
+	uart0_default: uart0_default {
+		group1 {
+			pinmux = <UART0_TX_GPIO43>;
+			output-high;
+		};
+
+		group2 {
+			pinmux = <UART0_RX_GPIO44>;
+			bias-pull-up;
+		};
+	};
+
+	/* PCA9557 (MeshCore `Wire1.begin(48, 47)`, Meshtastic the same: SDA,
+	 * SCL). Internal pull-ups on as well, as on the other boards here. */
+	i2c1_default: i2c1_default {
+		group1 {
+			pinmux = <I2C1_SDA_GPIO48>,
+				 <I2C1_SCL_GPIO47>;
+			drive-open-drain;
+			bias-pull-up;
+		};
+	};
+
+	/* SX1262: MeshCore P_LORA_SCLK 16, P_LORA_MOSI 15, P_LORA_MISO 7
+	 * (spi.begin(SCLK, MISO, MOSI)); Meshtastic LORA_SCK/MOSI/MISO. */
+	spim2_default: spim2_default {
+		group1 {
+			pinmux = <SPIM2_MISO_GPIO7>,
+				 <SPIM2_SCLK_GPIO16>;
+		};
+
+		group2 {
+			pinmux = <SPIM2_MOSI_GPIO15>;
+			output-low;
+		};
+	};
+
+	/* E-paper: MeshCore PIN_DISPLAY_SCLK 38, PIN_DISPLAY_MOSI 45, no MISO;
+	 * Meshtastic PIN_EINK_SCLK/MOSI on HSPI (SPI3). */
+	spim3_default: spim3_default {
+		group1 {
+			pinmux = <SPIM3_SCLK_GPIO38>;
+		};
+
+		group2 {
+			pinmux = <SPIM3_MOSI_GPIO45>;
+			output-low;
+		};
+	};
+};

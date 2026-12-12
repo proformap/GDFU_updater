@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+
+if BOARD_THINKNODE_M1
+
+source "boards/common/usb/Kconfig.cdc_acm_serial.defconfig"
+
+# PWR_EN (P0.12, the `periph_power` regulator) feeds the QSPI flash, the
+# e-paper, the radio and the GNSS. The flash driver probes at
+# NORDIC_QSPI_NOR_INIT_PRIORITY (41), so the rail has to be on, and settled,
+# before that; the fixed-regulator default (75) is too late and the JEDEC
+# probe fails. From ZephCore's board.
+config REGULATOR_FIXED_INIT_PRIORITY
+	default 30
+	depends on REGULATOR_FIXED
+
+endif # BOARD_THINKNODE_M1

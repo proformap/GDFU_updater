@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The same sysbuild defaults every upstream ESP32-S3 board carries. This
+# repo's sysbuild.conf and sysbuild/sysbuild_thinknode_m5.conf
+# override both (MCUboot on, RSA-2048).
+
+choice BOOTLOADER
+	default BOOTLOADER_MCUBOOT
+endchoice
+
+choice BOOT_SIGNATURE_TYPE
+	default BOOT_SIGNATURE_TYPE_NONE
+endchoice

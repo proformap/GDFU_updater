@@ -68,6 +68,23 @@ config APP_DISPLAY_MONO_TFT_INIT_PRIORITY
 	help
 	  After the panel's (DISPLAY_INIT_PRIORITY, 85), which it needs ready.
 
+config APP_DISPLAY_MONO_SCALE
+	bool "A larger monochrome panel shown as a smaller 1-bit display"
+	default y
+	depends on DT_HAS_GDFU_MONO_SCALE_ENABLED
+	select DISPLAY
+	help
+	  src/display_mono_scale.c, for a `gdfu,mono-scale` devicetree node
+	  (ThinkNode M1): presents ui.c's 128x64 and draws it scaled up onto the
+	  whole panel (the 200x200 e-paper), one panel write per frame.
+
+config APP_DISPLAY_MONO_SCALE_INIT_PRIORITY
+	int "Init priority of the scaling display wrapper"
+	default 86
+	depends on APP_DISPLAY_MONO_SCALE
+	help
+	  After the panel's (DISPLAY_INIT_PRIORITY, 85), which it needs ready.
+
 if APP_UI
 
 config APP_UI_BLANK_S
@@ -76,6 +93,8 @@ config APP_UI_BLANK_S
 	help
 	  An OLED keeps the same pixels lit for as long as a screen stays up,
 	  and the target list does. 0 never blanks. A run in progress keeps it
-	  awake; any key wakes it without acting.
+	  awake; any key wakes it without acting. An e-paper display
+	  (SCREEN_INFO_EPD) never blanks: it holds its image without power,
+	  and a blanked one would only show a stale frame.
 
 endif

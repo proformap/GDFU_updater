@@ -28,7 +28,7 @@
  * either drops the port exactly as the reset did.
  */
 import {
-  NordicSerialDfu, hciPacket, crc16, initPacket, padToWord, touchReset,
+  NordicSerialDfu, hciPacket, crc16, initPacket, padToWord, touchReset, waitForNewPort,
   ADAFRUIT_DEVICE_TYPE, BOOTLOADERS, bootloaderFor, DFU_PACKET_MAX_SIZE,
   IMAGE_ALIGNMENT, TOUCH_BAUD,
 } from "../js/lib/nordic-dfu-serial.js";
@@ -88,7 +88,9 @@ t("crc16 matches the CCITT-FALSE check value",
 
 /* --- a bootloader that checks what it is sent -------------------------- */
 
-const OP = { INIT: 1, START: 3, DATA: 4, STOP: 5 };
+/* PROBE is a type the real bootloader has no case for: the HCI layer ACKs it
+ * and `process_dfu_packet()` ignores it (seen on a Wio Tracker L1). */
+const OP = { INIT: 1, START: 3, DATA: 4, STOP: 5, PROBE: 9 };
 
 class FakeBootloader {
   constructor({ skipAckAfter = 0, port = null,
@@ -140,7 +142,17 @@ class FakeBootloader {
 
     const seq = head[0] & 0x07;
     if (this.lastSeq !== null && seq !== (this.lastSeq + 1) % 8) {
-      return this.complaints.push(`sequence ${seq} out of order after ${this.lastSeq}`);
+      /* What the real HCI layer does: take it for a retransmission, ACK the
+       * number it expects, and drop the payload. Logged as a complaint so a
+       * client that sends out of order still fails these tests. */
+      this.dropped = (this.dropped ?? 0) + 1;
+      this.complaints.push(`sequence ${seq} out of order after ${this.lastSeq}`);
+      const reply = new Uint8Array(4);
+      reply[0] = ((this.lastSeq + 1) % 8) << 3;
+      reply[1] = 14;
+      reply[3] = (~(reply[0] + reply[1] + reply[2]) + 1) & 0xff;
+      push(frameSlip(reply));
+      return;
     }
     this.lastSeq = seq;
 
@@ -197,6 +209,8 @@ class FakeBootloader {
       this.received.push(...chunk);
     } else if (op === OP.STOP) {
       this.validate();
+    } else if (op === OP.PROBE) {
+      this.probed = true;
     } else {
       this.complaints.push(`unknown opcode ${op}`);
     }
@@ -428,6 +442,62 @@ for (const [name, bl] of Object.entries(BOOTLOADERS)) {
   t("the rate matches the one the firmware watches for", TOUCH_BAUD === 1200);
 }
 
+/* --- finding out whether a bootloader is listening --------------------- */
+
+/* The flasher probes before it touches: a board already in its bootloader
+ * must not be touched, and one running an application answers nothing. */
+{
+  const boot = new FakeBootloader();
+  const { link, dfu } = await dfuOver(boot);
+  t("a bootloader answers the probe", await dfu.probe(200));
+  t("and ignores it", boot.probed && boot.complaints.length === 0, boot.complaints.join(" | "));
+  /* The fake, like the real HCI layer, refuses a sequence number that does
+   * not follow the last one; a flash that restarted the counter after the
+   * probe would send START as a duplicate. */
+  await dfu.flash(image);
+  t("a flash after the probe carries on its sequence numbers",
+    boot.complaints.length === 0 && boot.activated, boot.complaints.join(" | "));
+  await link.close();
+}
+/* A bootloader left mid-session by an interrupted transfer expects a sequence
+ * number of its own. The probe is dropped as a retransmission; its ACK names
+ * the expected number, and the flash must go on from there. */
+{
+  const boot = new FakeBootloader();
+  boot.lastSeq = 7;                     // expects 0; our probe goes out as 1
+  const { link, dfu } = await dfuOver(boot);
+  t("a mid-session bootloader still answers the probe", await dfu.probe(200));
+  boot.complaints = [];                 // the dropped probe, expected
+  await dfu.flash(image);
+  t("and the flash resyncs to its sequence number",
+    boot.complaints.length === 0 && boot.activated, boot.complaints.join(" | "));
+  await link.close();
+}
+{
+  const link = new SerialLink(new FakePort(() => {}));
+  await link.open();
+  const dfu = new NordicSerialDfu(link, () => {}, BOOTLOADERS.xiao_ble);
+  const t0 = Date.now();
+  t("a port with an application on it does not answer the probe", !(await dfu.probe(100, 3)));
+  t("and the probe gives up after its tries", Date.now() - t0 < 1000);
+  await link.close();
+}
+
+/* --- the bootloader's port, after the touch ----------------------------- */
+
+{
+  const other = { connected: true };     // another board, allowed earlier
+  const app = { connected: false };      // the port we touched, now gone
+  const boot = { connected: true };
+  let calls = 0;
+  const serial = { getPorts: async () => (++calls < 3 ? [other, app] : [other, app, boot]) };
+  t("the port that appears after the touch is taken",
+    await waitForNewPort([other, app], { timeoutMs: 3000, serial }) === boot);
+  const none = { getPorts: async () => [other] };
+  t("a port that was already there is not mistaken for the bootloader",
+    await waitForNewPort([other], { timeoutMs: 600, serial: none }) === null);
+}
+
 /* --- the address the image is written at ------------------------------- */
 
 /*
@@ -455,6 +525,8 @@ for (const [name, bl] of Object.entries(BOOTLOADERS)) {
     /* Heltec's build, S140 6.1.1, and no MCUboot: the image the bootloader
      * starts is the application itself, at code_partition. */
     heltec_t096: "updater/heltec_t096_partitions.dtsi",
+    /* Elecrow's build, S140 6.1.1, with MCUboot at 0x26000. */
+    thinknode_m1: "updater/thinknode_m1_partitions.dtsi",
   };
   /* What the UF2 bootloader jumps to: MCUboot where there is one, the
    * application where there is not. Named per fragment, not guessed: a

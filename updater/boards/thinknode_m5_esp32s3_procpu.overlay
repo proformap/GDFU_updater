@@ -1,0 +1,81 @@
+/*
+ * Elecrow ThinkNode M5 (`thinknode_m5/esp32s3/procpu`): application overlay.
+ *
+ * The board itself (radio, e-paper, keys, I/O expander, LED, battery) is
+ * this repo's custom board in boards/elecrow/thinknode_m5/. This file adds
+ * what is the application's choice:
+ *
+ *   - the 4 MB ESP32-S3 partition table (esp32s3_4mb_partitions.dtsi): the
+ *     8 MB boards' table does not fit;
+ *   - the LED and battery aliases led.c and battery.c look for;
+ *   - the e-paper as a scaled 128x64 1-bit display for ui.c, as on the
+ *     ThinkNode M1 (same panel);
+ *   - the input model: tap/hold on the next-page key, plus the other key as
+ *     a second select.
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+#include "../common.dtsi"
+#include "../esp32s3_4mb_partitions.dtsi"
+
+/ {
+	chosen {
+		/* The application lives in slot0; MCUboot's own image overrides
+		 * this to boot_partition. */
+		zephyr,code-partition = &slot0_partition;
+		zephyr,display = &epd_ui;
+	};
+
+	/* One LED the MCU drives (through the expander), so led.c's
+	 * single-LED scheme. */
+	aliases {
+		status-led = &notify_led;
+		battery-voltage = &vbatt;
+	};
+
+	/* ui.c's 128x64 grid drawn on the 200x200 panel at 1.5625x: the full
+	 * width, 100 rows, centred (src/display_mono_scale.c). MeshCore's M5
+	 * build scales its UI by the same 1.5625. */
+	epd_ui: epd-ui {
+		compatible = "gdfu,mono-scale";
+		panel = <&epd>;
+		width = <128>;
+		height = <64>;
+		/* Brought up by ui.c's thread, not at boot: see &epd below. */
+		zephyr,deferred-init;
+	};
+
+	/*
+	 * Two keys, as on the ThinkNode M1. The next-page key (GPIO21) carries
+	 * the one-button model the Heltec boards use (notes/boards.md):
+	 *
+	 *   short press (released before 600 ms)  -> next item, wrapping
+	 *   long press  (held 600 ms)             -> select
+	 *
+	 * which is also what Elecrow's manual gives it in the stock firmware
+	 * (click = next page, hold = confirm). The previous-page key (GPIO14)
+	 * reports INPUT_KEY_ENTER straight from gpio-keys (board dts), the
+	 * same code as the long press: select in one press. ui-input.test.mjs
+	 * holds both to the codes ui.c handles.
+	 */
+	ui_longpress: ui-longpress {
+		compatible = "zephyr,input-longpress";
+		input = <&buttons>;
+		input-codes = <INPUT_KEY_0>;
+		short-codes = <INPUT_KEY_DOWN>;
+		long-codes = <INPUT_KEY_ENTER>;
+		long-delay-ms = <600>;
+	};
+};
+
+/*
+ * The SSD16xx driver waits on BUSY with no timeout, and its init ends in a
+ * full refresh (~2 s). At boot that would sit in front of Bluetooth and
+ * everything after it, so a panel that never drops BUSY (no PWR_EN, say)
+ * would leave a board with no Bluetooth. Deferred, ui.c's thread brings it
+ * up (through the wrapper above) and only that thread can wait on it.
+ */
+&epd {
+	zephyr,deferred-init;
+};
