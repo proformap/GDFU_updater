@@ -307,6 +307,17 @@ static void gate_resolve(void)
 }
 #endif /* HAVE_GATE */
 
+void battery_gate_off(void)
+{
+#ifdef HAVE_GATE
+	k_mutex_lock(&s_gate_lock, K_FOREVER);
+	if (s_gate_on >= 0) {
+		(void)gate_drive(!s_gate_on);
+	}
+	k_mutex_unlock(&s_gate_lock);
+#endif
+}
+
 int battery_read(struct battery_status *out)
 {
 	if (out == NULL) {

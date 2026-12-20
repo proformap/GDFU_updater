@@ -200,6 +200,14 @@ bool battery_last(struct battery_status *out);
  */
 void battery_log_state(const char *when);
 
+/* Drive a `battery-gate-gpios` gate (see battery.c, HAVE_GATE) to the level
+ * that switches the divider off, for power_off.c before deep sleep. The gate
+ * is already off between samples; this makes it true at the moment the pads
+ * are held rather than merely likely. Does nothing on a board without such a
+ * gate, or before its polarity is known (no sample has been taken, so the
+ * pin is still at the board's own idle level, which is off). */
+void battery_gate_off(void);
+
 /* The percentage a given voltage corresponds to, exposed for tests. Pure. */
 uint8_t battery_percent_from_mv(uint16_t mv);
 

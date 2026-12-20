@@ -40,6 +40,7 @@
  */
 
 #include "power_off.h"
+#include "battery.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -134,6 +135,13 @@ static const struct gpio_dt_spec s_held[] = {
 	DT_FOREACH_STATUS_OKAY(regulator_fixed, RAIL_REG)
 #if DT_NODE_HAS_PROP(BATT_NODE, power_gpios)
 	GPIO_DT_SPEC_GET(BATT_NODE, power_gpios),
+#endif
+	/* A gate battery.c owns instead of the divider driver (the Heltec V3,
+	 * whose polarity depends on the revision). Not in s_rails: its "off"
+	 * level is only known at run time, so battery_gate_off() sets it and
+	 * this only holds whatever that left. */
+#if DT_NODE_HAS_PROP(DT_PATH(zephyr_user), battery_gate_gpios)
+	GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), battery_gate_gpios),
 #endif
 #if DT_NODE_EXISTS(RADIO_NODE)
 	SPI_CS_GPIOS_DT_SPEC_GET(RADIO_NODE),
@@ -275,6 +283,7 @@ static void rails_off(void)
 			(void)gpio_pin_configure_dt(&s_rails[i], GPIO_OUTPUT_INACTIVE);
 		}
 	}
+	battery_gate_off();
 }
 
 /* Step 8: arm the key. False if this board cannot be woken by one. */
