@@ -68,7 +68,7 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 Everything happens in **[the web client](https://recrof.github.io/GDFU_updater/)**:
 
 - **Browser:**
-  - Chrome or Edge on desktop or Android. Also tested:
+  - **Chrome** or **Edge** on desktop or Android.
   - **Brave** on macOS: enable `brave://flags/#brave-web-bluetooth-api` and relaunch.
   - **iPhone / iPad:** [Bluefy – Web BLE Browser](https://apps.apple.com/app/id1492822055) (free). Tested for every Bluetooth step, including a full GDFU flash of a repeater.
 
