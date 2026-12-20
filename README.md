@@ -172,6 +172,12 @@ Away from a computer the board needs 5 V on USB-C or a LiPo cell.
 - **LiPo cell:** check the polarity; the pads have no reverse protection.
   `fast_charge=1` raises the XIAO nRF52840's charge current from 50 to
   100 mA.
+- **Heltec WiFi LoRa 32 V3 battery reading:** the switch in front of its
+  battery divider (GPIO37) is driven the opposite way on later revisions
+  (V3.2 on). The updater works out which way on the first reading and logs
+  it at boot (`battery: divider gate on = high ...`). A reading near 0 mV
+  with a cell plugged in means that detection failed; please report the
+  boot log and the revision printed on the board.
 
 #### Power off
 
