@@ -18,6 +18,11 @@ that keeps only the GDFU path, so that it can be brought up on more radio
 boards. The parent also flashes over Bluetooth and WiFi. Neither project is
 an official MeshCore one.
 
+This repository is in turn a fork of
+[recrof/GDFU_updater](https://github.com/recrof/GDFU_updater), adding
+power-off and a battery reading that works on later Heltec V3 boards. Its
+web client and releases are published from here.
+
 ## What it can update
 
 nRF52 MeshCore nodes running the [GDFU bootloader](https://github.com/jbrazio/gdfu),
@@ -66,7 +71,7 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 
 ## Quick start
 
-Everything happens in **[the web client](https://recrof.github.io/GDFU_updater/)**:
+Everything happens in **[the web client](https://proformap.github.io/GDFU_updater/)**:
 
 - **Browser:** Chrome or Edge on desktop or Android. Firefox, Safari and iOS
   have no Web Bluetooth.
@@ -86,7 +91,7 @@ Everything happens in **[the web client](https://recrof.github.io/GDFU_updater/)
      bootloader first. The first time, the browser then asks you to pick the
      bootloader's port once more; it remembers it after that. Or:
    - double-tap **RESET** (the LED pulses and a USB drive appears) and drop
-     `merged.uf2` from the [latest release](https://github.com/recrof/GDFU_updater/releases)
+     `merged.uf2` from the [latest release](https://github.com/proformap/GDFU_updater/releases)
      onto that drive.
 
 A failed write cannot brick the board: the UF2 bootloader is never
@@ -267,7 +272,7 @@ modules beside it, all gitignored. It needs **nRF Connect SDK v3.4.0** and
 the Zephyr SDK.
 
 ```bash
-git clone https://github.com/recrof/GDFU_updater.git
+git clone https://github.com/proformap/GDFU_updater.git
 cd GDFU_updater
 west init -l updater
 west update --narrow -o=--depth=1
