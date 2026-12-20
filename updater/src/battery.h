@@ -49,6 +49,12 @@
  *     exactly the kind of fact that would otherwise become an inverted
  *     constant somebody rediscovers later (Trap 1b).
  *
+ *     A board whose gate polarity changed between revisions (the Heltec
+ *     WiFi LoRa 32 V3) leaves `power-gpios` out and declares the gate as
+ *     `battery-gate-gpios` on `zephyr,user` instead, with
+ *     `battery-gate-auto-polarity`; battery.c then finds the level that
+ *     opens it on the board itself. See the comment at HAVE_GATE there.
+ *
  *  Optionally, either shape may add a charge-status input:
  *
  *         / { zephyr,user { charging-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>; }; };

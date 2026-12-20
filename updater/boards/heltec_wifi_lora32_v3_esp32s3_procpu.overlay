@@ -125,11 +125,27 @@
  * Upstream's `vbatt` points at `&adc1` channel 0, GPIO11 — the SX1262's
  * MISO.
  *
- * GPIO37 gates the divider, active low (MeshCore PIN_ADC_CTRL_ACTIVE=LOW;
- * proven on the WSL3). MeshCore auto-detects an inverted gate on boards
- * after V3.2; on one of those this reads ~0 mV or garbage, never harms.
+ * GPIO37 gates the divider, and **which level opens it depends on the
+ * revision**: active low on the early boards (as on the WSL3), active high
+ * on the later ones, where Heltec redrew the switch (V3.2 on, by MeshCore's
+ * account). MeshCore copes by reading the pin's idle
+ * level at boot and treating the opposite as "on" (HeltecV3Board.h: "different
+ * for boards >3.2"). A fixed `power-gpios = <... GPIO_ACTIVE_LOW>` on the
+ * divider — what this file used to say — is therefore right on one revision
+ * and silently wrong on the other: on a V3 with a charged 1100 mAh cell
+ * plugged in it logged "battery [boot]: 282 mV (~0%)" and the web client
+ * showed 0 %, because "asserted" was the level that switched the divider off.
+ *
+ * So the gate is not the divider driver's here. It is declared on
+ * `zephyr,user` as `battery-gate-gpios`, and battery.c finds the polarity on
+ * the board (`battery-gate-auto-polarity`): idle level first, as MeshCore
+ * does, then one sample at each level, keeping the one that sees the cell.
+ * The boot log says which it chose ("battery: divider gate on = high ...").
+ * The flag below is only the fallback if neither step can tell.
+ *
  * Upstream drives the same pin from an unused `adc_ctrl` power domain;
- * disabled so the divider owns it.
+ * disabled so battery.c is its only owner — the idle-level read needs a pin
+ * nothing has driven yet.
  */
 &adc_ctrl {
 	status = "disabled";
@@ -157,8 +173,18 @@
 	io-channels = <&adc0 0>;
 	output-ohms = <100000>;
 	full-ohms = <(100000 + 390000)>;
-	power-gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;	/* GPIO37 */
+	/* No power-gpios: the gate is battery.c's (zephyr,user below). The
+	 * delay is still read from here, as the settling time after it opens. */
 	power-on-sample-delay-us = <1000>;
 	/* adc_esp32 refuses a sequence with `calibrate` set (-ENOTSUP). */
 	skip-calibration;
+};
+
+/ {
+	zephyr,user {
+		/* GPIO37. GPIO_ACTIVE_LOW is V3.0/V3.1; battery.c probes for V3.2's
+		 * active-high gate (see "Battery" above). */
+		battery-gate-gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;
+		battery-gate-auto-polarity;
+	};
 };
