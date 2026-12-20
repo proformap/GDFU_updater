@@ -41,6 +41,12 @@
 /* A beacon older than this is not evidence the target is still waiting. The
  * reference proxy uses the same 15 s — three beacon intervals. */
 #define GDFU_BEACON_TTL_MS 15000
+/* A survey nobody polls for this long stops itself. A GDFU target beacons
+ * only every 5 s, so a watchdog shorter than two intervals could stop the
+ * survey between the client's first poll and the first beacon. Public because
+ * fsx_mgmt's POWER_OFF uses the same window to decide whether a browser is
+ * still watching a scan it started. */
+#define GDFU_SURVEY_IDLE_MS 12000
 
 struct gdfu_beacon {
 	uint32_t target_id;
@@ -69,7 +75,7 @@ int  gdfu_find_arm(const struct app_config *cfg);
 void gdfu_find_disarm(void);
 
 /* The scanner's half: same listener, plus an idle watchdog — a survey nobody
- * polls for SURVEY_IDLE_MS stops itself, as the BLE and WiFi ones do. Repeat
+ * polls for GDFU_SURVEY_IDLE_MS stops itself, as the BLE and WiFi ones do. Repeat
  * calls refresh the watchdog. */
 int  gdfu_survey_start(void);
 void gdfu_survey_stop(void);
@@ -108,3 +114,10 @@ int gdfu_send(const struct gdfu_frame *f);
 void gdfu_cancel(void);
 bool gdfu_cancelled(void);
 void gdfu_cancel_clear(void);
+
+/* ---- Power-off ------------------------------------------------------- */
+
+/* Stop every listener, take the radio and leave the SX1262 in cold sleep,
+ * for good: the lock is never given back. Only power_off.c calls this, after
+ * it has refused to run during a DFU. */
+void gdfu_radio_off(void);

@@ -102,6 +102,7 @@ void led_init(void)
 
 void led_set_state(enum led_state s)  { atomic_set(&s_state, s); }
 void led_set_progress(uint8_t pct)     { atomic_set(&s_progress, pct); }
+void led_off(void)                     { }
 
 #else /* !LED_NONE: everything below drives a real LED */
 
@@ -364,6 +365,28 @@ static uint32_t render(enum led_state st, uint32_t step)
 }
 
 #endif /* LED_HAVE_RGB / LED_HAVE_DUO */
+
+/*
+ * For power-off: stop the blink thread, then switch every LED off.
+ *
+ * Suspended rather than told to render an "off" state, because the thread
+ * sleeps up to a second between writes and an LED left lit by the write
+ * before is exactly what a power-off must not leave behind — on the nRF52840
+ * a GPIO output keeps its level through System OFF, so a lit LED stays lit
+ * on a board that is otherwise drawing microamps. Suspending first means the
+ * writes below are the last ones.
+ */
+void led_off(void)
+{
+	k_thread_suspend(led_tid);
+#if LED_HAVE_RGB
+	write_all(false, false, false);
+#elif LED_HAVE_DUO
+	write_gb(false, false);
+#else
+	gpio_pin_set_dt(&s_status, 0);
+#endif
+}
 
 static void led_thread(void *a, void *b, void *c)
 {

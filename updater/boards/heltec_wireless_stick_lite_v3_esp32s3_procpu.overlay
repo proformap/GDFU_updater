@@ -124,3 +124,10 @@
 	 * is not supported"); it applies the eFuse calibration itself. */
 	skip-calibration;
 };
+
+/* PRG, GPIO0: the power-off wake key (`sw0`, power_off.c). Named as printed
+ * on the board, for the POWER_OFF response and the web client's log;
+ * upstream calls it "USER SW". */
+&button0 {
+	label = "PRG";
+};

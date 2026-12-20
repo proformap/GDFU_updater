@@ -740,6 +740,52 @@ export async function reboot() {
   }
 }
 
+/* Switch the updater off (fsx_mgmt.h, FSX_MGMT_ID_POWER_OFF), for a board on
+ * a battery with no power switch. Modelled on reboot(), with two differences
+ * that both come from "off" being harder to undo than "restart":
+ *
+ *   - refused here during a DFU or a transfer (an upload, a download, a
+ *     config save: anything under task()) rather than merely warned about (the
+ *     button is disabled then too; this covers a run that starts under an
+ *     open toolbar). The firmware refuses as well; asking first spares a
+ *     confirm() whose only possible outcome is an error;
+ *   - the confirmation says how to get the board back, because after this
+ *     nothing in the browser can: the device stops advertising.
+ *
+ * An open scanner is closed first. The firmware refuses while this client's
+ * scan is running (its SCAN polls are what keep the survey alive), and the
+ * operator asking to switch the device off has plainly finished with it. */
+export async function powerOff() {
+  if (dfuActive.value) {
+    log("power-off: not while a DFU is running — stop it or let it finish; " +
+        "cutting it short leaves the target part-flashed", "warn");
+    return;
+  }
+  if (busy.value || uploading.value) {
+    log("power-off: not while a transfer is running — wait for it to finish", "warn");
+    return;
+  }
+  if (!confirm("Power off the updater?\n\n" +
+               "It stops advertising and the Bluetooth connection drops. " +
+               "To switch it back on, press its wake button (PRG on a Heltec), " +
+               "or RESET on a board without one.")) return;
+  await closeScanner();
+  try {
+    const r = await smp.fsxPowerOff();
+    const wake = r?.wake ? `${r.wake} or RESET` : "RESET";
+    log(`powering off in ${r?.delay_ms ?? "?"} ms — wake it with ${wake}`, "ok");
+  } catch (e) {
+    if (e.rc === 10) {
+      log("power-off refused: the device is busy (a DFU, a scan or a transfer is " +
+          "running — try again a few seconds after it ends)", "warn");
+    } else if (e.rc === 8) {
+      log("power-off: this firmware cannot power off — update the updater first", "warn");
+    } else {
+      log(`power-off: ${e.message} (the device may have gone off anyway)`, "warn");
+    }
+  }
+}
+
 /* What a click on a listing row should do. config.txt opens the editor
  * instead of downloading — reading the raw file is still available from the
  * editor's own file preview.
@@ -818,8 +864,22 @@ export async function download(fullpath) {
   } catch { /* already logged */ }
 }
 
+/* True for the whole of an upload batch. `busy` alone drops between files
+ * (each file is its own task()), and Power off must stay disabled across the
+ * gap: the next file is about to start. */
+export const uploading = ref(false);
+
 export async function uploadFiles(files) {
   if (!files.length) return;
+  uploading.value = true;
+  try {
+    await uploadEach(files);
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function uploadEach(files) {
   log(`upload: ${files.length} file(s)`);
   for (const f of files) {
     let dst = joinPath(currentPath(), f.name);

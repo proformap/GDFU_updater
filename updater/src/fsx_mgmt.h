@@ -196,6 +196,50 @@ enum fsx_mgmt_cmd {
 	 * connect and on a timer, not per progress notification.
 	 */
 	FSX_MGMT_ID_BATTERY     = 11,
+
+	/* POWER_OFF (write): switch the board off, to the lowest-power state
+	 * its SoC has, until a key or RESET wakes it.
+	 *
+	 *   req: {}                     (no fields)
+	 *   rsp: { "delay_ms":uint, "wake":tstr? }
+	 *
+	 * **ID 12 is this project's choice, not the parent's.** Drone MeshCore
+	 * Updater's table ends at BATTERY (11) and has no power-off; 12 is simply
+	 * the next free number. If the parent later gives 12 to something else,
+	 * one of the two must move, because the IDs are kept in step (SUBMIT_PIN
+	 * above is reserved for exactly that reason).
+	 *
+	 * The response goes out first; the board goes off `delay_ms` later
+	 * (POWER_OFF_DELAY_MS, plus however long the wake key is held down —
+	 * see power_off.c), dropping the link with "remote device powered off".
+	 * A client should treat the disconnect that follows as the success it
+	 * asked for, not as a lost link. `wake` names the key that wakes it
+	 * ("PRG"); absent, only RESET does.
+	 *
+	 * Refused with MGMT_ERR_EBUSY — a bare `rc`, as INSPECT does, so every
+	 * client sees a refusal rather than a success carrying an `err` map —
+	 * while:
+	 *
+	 *   - a DFU runs: a target cut off mid-transfer is left in its
+	 *     bootloader, which is the one thing a power-off must not cause;
+	 *   - an SMP client is running a SCAN: one polled within the survey's
+	 *     own idle window (GDFU_SURVEY_IDLE_MS). Somebody is watching that
+	 *     table; they stop it (SCAN `on:false`) and ask again;
+	 *   - a transfer is moving: a file upload (fs_mgmt or fsx_stream) or an
+	 *     image upload (img_mgmt) accepted a chunk within
+	 *     POWER_OFF_TRANSFER_QUIET_MS (power_off.h). Once a power-off is
+	 *     pending the reverse holds too: new chunks are refused.
+	 *
+	 * The display's own background listening is *not* a scan in that
+	 * sense. The idle TARGETS screen polls the survey every second, so
+	 * refusing for it would refuse every power-off on a board with a
+	 * screen; power-off simply stops it.
+	 *
+	 * MGMT_ERR_ENOTSUP on a build without CONFIG_POWEROFF. Firmware older
+	 * than this command answers the same for an unknown ID, which a client
+	 * can show as "this firmware cannot power off".
+	 */
+	FSX_MGMT_ID_POWER_OFF   = 12,
 };
 
 /* Directory entry type constants used in `list` response. */

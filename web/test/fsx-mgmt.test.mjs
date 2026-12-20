@@ -207,5 +207,172 @@ t("the refusal names the parent and where to go",
   t("the refusal reaches the status log", /refused .*Drone MeshCore Updater/.test(logs));
 }
 
+/* --- POWER_OFF (12) ------------------------------------------------------
+ *
+ * The ID is checked with the rest above. What is checked here is what the
+ * ID-sync tests cannot see: that the choice of 12 is written down as this
+ * project's (the parent's table stops at 11), that the firmware refuses with
+ * a bare rc the client can read, and that the browser's button refuses during
+ * a DFU, asks first, and reads the refusals. */
+{
+  t("POWER_OFF is 12, after BATTERY", fw.POWER_OFF === 12 && fw.BATTERY === 11);
+  t("fsx_mgmt.h says 12 is this project's choice, not the parent's",
+    /ID 12 is this project's choice, not the parent's/.test(header));
+
+  const handler = source.match(/static int fsx_power_off\([\s\S]*?\n}/)?.[0] ?? "";
+  t("POWER_OFF is a write", /\[FSX_MGMT_ID_POWER_OFF\]\s*=\s*\{\s*\.mh_read\s*=\s*NULL,\s*\.mh_write\s*=\s*fsx_power_off/.test(source));
+  t("POWER_OFF refuses during a DFU or a client's scan with MGMT_ERR_EBUSY",
+    /if \(dfu_runner_busy\(\) \|\| smp_scan_running\(\)[^)]*\)\)[\s\S]*?return MGMT_ERR_EBUSY;/.test(handler));
+  t("...as a bare rc, not an err map (the client only rejects on rc)",
+    !/smp_add_cmd_err/.test(handler));
+  t("SCAN on:false forgets the client's scan",
+    /survey_stop\(\);\s*s_smp_scan_at = 0;/.test(source));
+  t("POWER_OFF answers delay_ms", /"delay_ms"/.test(handler));
+
+  const read = (rel) => readFileSync(join(ROOT, rel), "utf8");
+  t("prj.conf enables CONFIG_POWEROFF", /^CONFIG_POWEROFF=y$/m.test(read("updater/prj.conf")));
+  t("power_off.c is built", /src\/power_off\.c/.test(read("updater/CMakeLists.txt")));
+  t("dfu_runner_start refuses while a power-off is pending",
+    /if \(s_busy \|\| power_off_pending\(\)\)/.test(read("updater/src/dfu_runner.c")));
+  const ui = read("updater/src/ui.c");
+  t("the display menu has a Power off row", /" Power off"/.test(ui));
+  t("...behind its own confirmation screen", /case S_POWER:/.test(ui) && /draw_power\(\)/.test(ui));
+  {
+    /* A refusal must be seen: it stays on POWER with the reason drawn over
+     * the wake lines, rather than going back to TARGETS, which looked
+     * exactly like nothing had happened (found on a Heltec V3). */
+    const start = ui.match(/static void start_power_off\(void\)[\s\S]*?\n}/)?.[0] ?? "";
+    const refused = start.slice(0, start.indexOf("enter_screen(S_OFF)"));
+    t("a refused menu power-off stays on its screen", !/enter_screen\(S_TARGETS\)/.test(refused));
+    t("...and says which activity it waits for",
+      /Not now: an upload/.test(start) && /Not now: a flash/.test(start));
+  }
+
+  const tb = readFileSync(new URL("../js/components/FileToolbar.js", import.meta.url), "utf8");
+  const btn = tb.match(/<button[^>]*@click="powerOff"[^>]*>/)?.[0] ?? "";
+  t("the toolbar has a Power off button", btn.length > 0);
+  t("...disabled while disconnected, during a DFU or during a transfer",
+    /:disabled="!connected \|\| dfuActive \|\| transferring"/.test(btn));
+  t("...where a transfer is any task() or a whole upload batch",
+    /const transferring = computed\(\(\) => busy\.value \|\| uploading\.value\)/.test(tb));
+  {
+    /* Between Reboot's closing tag and the Power off handler there is
+     * exactly one <button: Power off's own. */
+    const end = tb.indexOf("</button>", tb.indexOf('@click="reboot"'));
+    const gap = tb.slice(end, tb.indexOf('@click="powerOff"'));
+    t("...placed right after Reboot",
+      end > 0 && (gap.match(/<button/g) ?? []).length === 1, gap);
+  }
+  const { ICON_PATHS } = await import("../js/components/Icon.js");
+  t("Icon.js has the power glyph", typeof ICON_PATHS.power_settings_new === "string");
+
+  /* --- the transfer guard: a power-off never cuts an upload ----------- */
+  {
+    const po = read("updater/src/power_off.c");
+    const poH = read("updater/src/power_off.h");
+    const stream = read("updater/src/fsx_stream.c");
+    const hook = read("updater/src/upload_hook.c");
+    t("power_off_request refuses during a transfer",
+      /if \(dfu_runner_busy\(\) \|\| power_off_transfer_busy\(\)\)\s*\{\s*return -EBUSY;/.test(po));
+    t("...and the power-off thread cancels if one started meanwhile",
+      /if \(dfu_runner_busy\(\) \|\| power_off_transfer_busy\(\)\)\s*\{[\s\S]{0,200}atomic_clear\(&s_pending\);/.test(po));
+    t("POWER_OFF refuses during a transfer", /power_off_transfer_busy\(\)/.test(handler));
+    t("the quiet window is 5 s", /#define POWER_OFF_TRANSFER_QUIET_MS 5000/.test(poH));
+    /* The definition, not the forward declaration above it. */
+    const dataWrite = stream.match(/static ssize_t on_data_write\([^;{]*\)\s*\{[\s\S]*?\n}/)?.[0] ?? "";
+    t("fsx_stream notes every data chunk, before the write",
+      dataWrite.indexOf("power_off_note_transfer()") >= 0 &&
+      dataWrite.indexOf("power_off_note_transfer()") < dataWrite.indexOf("fs_write("));
+    t("fsx_stream refuses a START while a power-off is pending",
+      /if \(power_off_pending\(\)\)\s*\{\s*reply_error\(conn, RC_BUSY\);/.test(stream));
+    t("an SMP file chunk is noted once accepted",
+      /firmware_name_acceptable\(ev->filename, &why\)\)\s*\{[^}]*power_off_note_transfer\(\);/.test(hook));
+    t("...and refused while a power-off is pending",
+      /if \(power_off_pending\(\)\)\s*\{[^}]*MGMT_GROUP_ID_FS;/.test(hook));
+    t("an image chunk (self-update) is noted, or refused while pending",
+      /MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK[\s\S]*power_off_pending\(\)[\s\S]*MGMT_GROUP_ID_IMAGE[\s\S]*power_off_note_transfer\(\);/.test(hook) &&
+      /mgmt_callback_register\(&img_chunk_hook\)/.test(hook));
+    t("prj.conf enables the image upload hook",
+      /^CONFIG_MCUMGR_GRP_IMG_UPLOAD_CHECK_HOOK=y$/m.test(read("updater/prj.conf")));
+  }
+
+  /* The real powerOff(), with the link stubbed. */
+  const storeMod = await import("../js/store.js");
+  const { smp } = storeMod;
+  let calls = [];
+  let answer = () => ({ delay_ms: 750, wake: "PRG" });
+  let confirmed = true;
+  globalThis.confirm = (msg) => { calls.push(`confirm:${msg}`); return confirmed; };
+  smp.fsxPowerOff = async () => { calls.push("power_off"); return answer(); };
+  smp.fsxScan = async (on) => { calls.push(`scan:${on}`); return {}; };
+  const lastLog = () => storeMod.logLines[storeMod.logLines.length - 1]?.msg ?? "";
+  const reset = () => { calls = []; confirmed = true; answer = () => ({ delay_ms: 750, wake: "PRG" }); };
+
+  storeMod.dfuStatus.value = { ...storeMod.dfuStatus.value, active: true };
+  reset();
+  await storeMod.powerOff();
+  t("powerOff() during a DFU sends nothing and asks nothing", calls.length === 0, calls.join(","));
+  t("...and says why", /not while a DFU is running/.test(lastLog()), lastLog());
+  storeMod.dfuStatus.value = { ...storeMod.dfuStatus.value, active: false };
+
+  for (const [what, flag] of [["a task()", storeMod.busy], ["an upload batch", storeMod.uploading]]) {
+    reset();
+    flag.value = true;
+    await storeMod.powerOff();
+    flag.value = false;
+    t(`powerOff() during ${what} sends nothing and asks nothing`, calls.length === 0, calls.join(","));
+    t("...and says why", /not while a transfer is running/.test(lastLog()), lastLog());
+  }
+
+  /* `uploading` holds across the whole batch, including between files,
+   * where `busy` (one task() per file) briefly drops. */
+  {
+    const seen = [];
+    const origWrite = smp.writeFile, origHas = smp.hasStream, origList = smp.fsxList;
+    smp.hasStream = () => true;
+    smp.fsxList = async () => ({ entries: [] });
+    smp.writeFile = async () => { seen.push(storeMod.uploading.value); };
+    const file = (name) => ({ name, size: 3, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+    storeMod.connected.value = true;
+    const p = storeMod.uploadFiles([file("a.txt"), file("b.txt")]);
+    t("uploading is set as the batch starts", storeMod.uploading.value === true);
+    await p;
+    storeMod.connected.value = false;
+    t("...and stays set for every file", seen.length === 2 && seen.every(Boolean), JSON.stringify(seen));
+    t("...and is cleared when the batch ends", storeMod.uploading.value === false);
+    smp.writeFile = origWrite; smp.hasStream = origHas; smp.fsxList = origList;
+  }
+
+  reset();
+  confirmed = false;
+  await storeMod.powerOff();
+  t("powerOff() asks first, and a No sends nothing",
+    calls.length === 1 && calls[0].startsWith("confirm:"), calls.join(","));
+  t("...the question says how to wake the board", /RESET/.test(calls[0] ?? ""));
+
+  reset();
+  storeMod.connected.value = true;
+  storeMod.scannerOpen.value = true;
+  await storeMod.powerOff();
+  t("powerOff() closes an open scanner before asking the device",
+    calls.indexOf("scan:false") >= 0 && calls.indexOf("scan:false") < calls.indexOf("power_off"),
+    calls.join(","));
+  t("...and logs how to wake it", /wake it with PRG or RESET/.test(lastLog()), lastLog());
+  storeMod.connected.value = false;
+
+  reset();
+  answer = () => { const e = new Error("busy"); e.rc = 10; throw e; };
+  await storeMod.powerOff();
+  t("a busy refusal is reported as such", /refused: the device is busy/.test(lastLog()), lastLog());
+  reset();
+  answer = () => { const e = new Error("not supported"); e.rc = 8; throw e; };
+  await storeMod.powerOff();
+  t("old firmware is told to update", /cannot power off — update/.test(lastLog()), lastLog());
+  reset();
+  answer = () => ({ delay_ms: 750 });
+  await storeMod.powerOff();
+  t("no wake key: RESET only", /wake it with RESET$/.test(lastLog()), lastLog());
+}
+
 console.log(bad === 0 ? "\nall fsx-mgmt tests passed" : `\n${bad} FAILED`);
 process.exit(bad === 0 ? 0 : 1);

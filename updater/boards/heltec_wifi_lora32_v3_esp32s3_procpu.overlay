@@ -74,9 +74,18 @@
 };
 
 /* PRG, GPIO0. Upstream's code, restated so the long-press node above and
- * the key it listens for are written in one file. */
+ * the key it listens for are written in one file.
+ *
+ * Also the power-off wake key (`sw0`, power_off.c): GPIO0 is an RTC pad, so
+ * ext0 can wake deep sleep from it. The label is what the display and the
+ * POWER_OFF response call it, so it is the name printed on the board rather
+ * than upstream's "USER Key". GPIO0 is a strapping pin too, but a
+ * deep-sleep wake does not re-sample straps: checked on a V3, a PRG wake
+ * boots the app ("rst:0x5 (DSLEEP)", wake cause ext0), held down for up to
+ * 4 s. */
 &button0 {
 	zephyr,code = <INPUT_KEY_0>;
+	label = "PRG";
 };
 
 /* GPIO35 was claimed by LEDC for the PWM LED. */

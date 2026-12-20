@@ -47,6 +47,7 @@ const fsxH    = read("updater/src/fsx_mgmt.h");
 const survH   = read("updater/src/survey.h");
 const survC   = read("updater/src/survey.c");
 const gdfuC   = read("updater/src/gdfu.c");
+const gdfuH   = read("updater/src/gdfu.h");
 const tpGdfu  = read("updater/src/transport_gdfu.c");
 const runnerC = read("updater/src/dfu_runner.c");
 
@@ -165,7 +166,8 @@ t("and the runner stops a survey that beat it to the radio",
 /* Polling IS the keep-alive (survey.h), so the period must stay under the
  * firmware's idle timeout or the scan stops between refreshes. */
 const pollMs = Number(/const SCAN_POLL_MS = (\d+)/.exec(store)?.[1]);
-const bleIdle = Number(/#define SURVEY_IDLE_MS\s+(\d+)/.exec(gdfuC)?.[1]);
+/* In gdfu.h since POWER_OFF reads the same window (fsx_mgmt.c). */
+const bleIdle = Number(/#define GDFU_SURVEY_IDLE_MS\s+(\d+)/.exec(gdfuH)?.[1]);
 t("the poll is paced for clicking, not just watching",
   pollMs >= 2000 && pollMs <= 3000, `${pollMs} ms`);
 t("and stays under the firmware's idle timeout",

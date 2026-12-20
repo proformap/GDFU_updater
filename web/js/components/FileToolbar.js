@@ -1,7 +1,7 @@
 import { ref, computed } from "../vue.js";
 import {
-  connected, refresh, uploadFiles, openConfig, autoFlash, reboot, openFlash,
-  openLogView, dfuActive, openScanner,
+  connected, refresh, uploadFiles, openConfig, autoFlash, reboot, powerOff,
+  openFlash, openLogView, dfuActive, openScanner, busy, uploading,
 } from "../store.js";
 import Icon from "./Icon.js";
 
@@ -52,10 +52,20 @@ export default {
       ? "Not while an update is running — the scan needs the same radio"
       : "See which GDFU targets this updater can hear, and how strongly");
 
+    /* Disabled during a run, like Scan, and during any transfer (an upload
+     * batch, a download, a config save), and the tooltip says why. The
+     * firmware refuses in both cases too; this spares the round trip. */
+    const transferring = computed(() => busy.value || uploading.value);
+    const powerTitle = computed(() => dfuActive.value
+      ? "Not while an update is running — it would leave the target part-flashed"
+      : transferring.value
+        ? "Not while a transfer is running — it would be cut short"
+        : "Switch the updater off until its wake button or RESET");
+
     return {
       connected, refresh, picker, onPick, openConfig, autoFlash, reboot,
-      openFlash, openLogView, flashTitle, dfuActive, logTitle, openScanner,
-      scanTitle,
+      powerOff, openFlash, openLogView, flashTitle, dfuActive, logTitle,
+      openScanner, scanTitle, powerTitle, transferring,
     };
   },
   template: /* html */ `
@@ -100,6 +110,12 @@ export default {
       <button class="icon-btn" :disabled="!connected" @click="reboot"
               title="Reboot the updater" aria-label="Reboot">
         <Icon name="restart_alt"/><span class="label">Reboot</span>
+      </button>
+      <!-- Next to Reboot: the other way to end a session with the device.
+           For a board on a battery with no switch. -->
+      <button class="icon-btn" :disabled="!connected || dfuActive || transferring"
+              @click="powerOff" :title="powerTitle" aria-label="Power off">
+        <Icon name="power_settings_new"/><span class="label">Power off</span>
       </button>
 
       <span class="grow"></span>
