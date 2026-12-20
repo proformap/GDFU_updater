@@ -67,12 +67,14 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 
 Everything happens in **[the web client](https://recrof.github.io/GDFU_updater/)**:
 
-- **Browser:** Chrome or Edge on desktop or Android. Firefox, Safari and iOS
-  have no Web Bluetooth.
-- **Install:** none needed. It is a PWA: install it from the browser and it
-  works offline.
-- **Flashing the updater itself** (step 1) uses Web Serial, so it works only
-  in **desktop** Chrome or Edge.
+- **Browser:**
+  - Chrome or Edge on desktop or Android. Also tested:
+  - **Brave** on macOS: enable `brave://flags/#brave-web-bluetooth-api` and relaunch.
+  - **iPhone / iPad:** [Bluefy – Web BLE Browser](https://apps.apple.com/app/id1492822055) (free). Tested for every Bluetooth step, including a full GDFU flash of a repeater.
+
+  Firefox and Safari have no Web Bluetooth.
+- **Install:** none needed. It is a PWA: install it from the browser and it works offline.
+- **Flashing the updater itself** (step 1) uses Web Serial, so it needs a **desktop** browser: Chrome or Edge, or Brave on macOS with the flag above (tested).
 
 ### 1. Put the updater firmware on the board
 
