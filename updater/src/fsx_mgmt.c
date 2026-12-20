@@ -38,6 +38,8 @@
 #include "dfu_runner.h"
 #include "survey.h"
 #include "battery.h"
+#include "gdfu.h"
+#include "power_off.h"
 
 
 LOG_MODULE_REGISTER(fsx_mgmt, LOG_LEVEL_INF);
@@ -513,6 +515,11 @@ static int fsx_stop_dfu(struct smp_streamer *ctxt)
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
 
+/* When an SMP client last asked SCAN to run (`on:true`), or 0 if its last
+ * word was `on:false`. POWER_OFF reads it: see power_off_busy_scan(). Only
+ * the mcumgr thread writes it and only the mcumgr thread reads it. */
+static int64_t s_smp_scan_at;
+
 /* ---------- registration ---------- */
 
 /* SCAN — see fsx_mgmt.h for the contract. */
@@ -547,7 +554,9 @@ static int fsx_scan(struct smp_streamer *ctxt)
 
 	if (!on) {
 		survey_stop();
+		s_smp_scan_at = 0;
 	} else {
+		s_smp_scan_at = k_uptime_get();
 		/* -EBUSY (a DFU owns the radio) and -ENOTSUP (this board has no
 		 * such radio) are both honest answers rather than failures, and
 		 * both are reported through the same `rc` channel as a
@@ -609,6 +618,55 @@ static int fsx_scan(struct smp_streamer *ctxt)
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
 
+/* ---------- power_off ---------- */
+
+/*
+ * Is a browser watching a scan it started? Its polls are what keep a survey
+ * alive, so "polled within the survey's own idle window, and the survey is
+ * still running" is the same test the survey uses to decide whether anyone
+ * is listening. The display polls the same survey, but not through here, so
+ * its background listening never counts — see the contract in fsx_mgmt.h.
+ */
+static bool smp_scan_running(void)
+{
+	return s_smp_scan_at != 0 &&
+	       k_uptime_get() - s_smp_scan_at < GDFU_SURVEY_IDLE_MS &&
+	       survey_active() != SURVEY_NONE;
+}
+
+static int fsx_power_off(struct smp_streamer *ctxt)
+{
+	zcbor_state_t *zse = ctxt->writer->zs;
+
+	/* No request fields, and extra ones are ignored, as for STOP_DFU. */
+	if (dfu_runner_busy() || smp_scan_running() || power_off_transfer_busy()) {
+		LOG_INF("POWER_OFF refused: %s",
+			dfu_runner_busy() ? "DFU running"
+			: smp_scan_running() ? "scan running" : "transfer running");
+		return MGMT_ERR_EBUSY;
+	}
+
+	int rc = power_off_request();
+
+	LOG_INF("POWER_OFF -> rc=%d", rc);
+	if (rc == -EBUSY) {
+		return MGMT_ERR_EBUSY;
+	}
+	if (rc < 0) {
+		return MGMT_ERR_ENOTSUP;
+	}
+
+	const char *wake = power_off_wake_label();
+	bool ok = zcbor_tstr_put_lit(zse, "delay_ms")
+	       && zcbor_uint32_put(zse, POWER_OFF_DELAY_MS);
+
+	if (ok && wake != NULL) {
+		ok = zcbor_tstr_put_lit(zse, "wake")
+		  && zcbor_tstr_encode_ptr(zse, wake, strlen(wake));
+	}
+	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
 static const struct mgmt_handler fsx_handlers[] = {
 	[FSX_MGMT_ID_LIST]        = { .mh_read = fsx_list,        .mh_write = NULL            },
 	[FSX_MGMT_ID_MKDIR]       = { .mh_read = NULL,            .mh_write = fsx_mkdir       },
@@ -623,6 +681,7 @@ static const struct mgmt_handler fsx_handlers[] = {
 	/* FSX_MGMT_ID_SUBMIT_PIN (10) is reserved: BLE pairing is not in this build. */
 	[FSX_MGMT_ID_SUBMIT_PIN]  = { .mh_read = NULL,            .mh_write = NULL            },
 	[FSX_MGMT_ID_BATTERY]     = { .mh_read = fsx_battery,     .mh_write = NULL            },
+	[FSX_MGMT_ID_POWER_OFF]   = { .mh_read = NULL,            .mh_write = fsx_power_off   },
 };
 
 static struct mgmt_group fsx_group = {

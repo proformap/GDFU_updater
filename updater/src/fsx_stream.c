@@ -57,6 +57,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "power_off.h"
 
 LOG_MODULE_REGISTER(fsx_stream, LOG_LEVEL_INF);
 
@@ -252,6 +253,13 @@ static ssize_t on_ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *at
 			LOG_WRN("start rejected: session already active");
 			break;
 		}
+		/* The board is about to go off: an upload started now could
+		 * only be cut short. power_off.h. */
+		if (power_off_pending()) {
+			reply_error(conn, RC_BUSY);
+			LOG_WRN("start rejected: powering off");
+			break;
+		}
 		/* [op][name_len][name...][total:u32-le] */
 		if (len < 2) { reply_error(conn, RC_INVALID); break; }
 		uint8_t name_len = p[1];
@@ -286,6 +294,7 @@ static ssize_t on_ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *at
 		s_sess.next_ack_at  = ACK_INTERVAL;
 		s_sess.conn         = conn;
 		s_sess.active       = true;
+		power_off_note_transfer();
 
 		/* Advertise the connection's actual ATT payload capacity so
 		 * the client can pick the biggest write it can send in one
@@ -349,6 +358,9 @@ static ssize_t on_data_write(struct bt_conn *conn, const struct bt_gatt_attr *at
 	 */
 	k_mutex_lock(&s_sess.lock, K_FOREVER);
 
+	/* Every chunk keeps a power-off away (power_off.h). Noted before
+	 * the write, so a slow LittleFS erase counts as activity. */
+	power_off_note_transfer();
 	int rc = fs_write(&s_sess.file, buf, len);
 	if (rc < 0) {
 		LOG_ERR("fs_write off=%u len=%u rc=%d", s_sess.written, len, rc);

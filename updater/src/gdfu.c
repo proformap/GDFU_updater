@@ -20,10 +20,6 @@ LOG_MODULE_REGISTER(gdfu, LOG_LEVEL_INF);
 /* How long one listen call blocks. Short, so parking the listener for a
  * session never waits on a full beacon interval. */
 #define LISTEN_SLICE_MS   500
-/* A GDFU target beacons only every
- * 5 s, so a watchdog shorter than two intervals could stop the survey between
- * the client's first poll and the first beacon. */
-#define SURVEY_IDLE_MS    12000
 
 static K_MUTEX_DEFINE(s_radio);        /* held by whoever is using the SX1262 */
 static K_MUTEX_DEFINE(s_table_lock);
@@ -191,7 +187,7 @@ static void listen_thread(void *a, void *b, void *c)
 		if (!want_listen()) {
 			if (s_survey_until != 0 && !survey_alive()) {
 				LOG_INF("survey: no client for %d ms — stopping",
-					SURVEY_IDLE_MS);
+					GDFU_SURVEY_IDLE_MS);
 				s_survey_until = 0;
 			}
 			/* Nobody wants the radio: sleep it, then this thread. */
@@ -295,7 +291,7 @@ int gdfu_survey_start(void)
 	if (!gdfu_radio_present()) {
 		return -ENODEV;
 	}
-	s_survey_until = k_uptime_get() + SURVEY_IDLE_MS;
+	s_survey_until = k_uptime_get() + GDFU_SURVEY_IDLE_MS;
 	k_sem_give(&s_wake);
 	return 0;
 }
@@ -338,6 +334,40 @@ int gdfu_session_begin(const struct app_config *cfg)
 		k_sem_give(&s_wake);
 	}
 	return rc;
+}
+
+/*
+ * Power-off's half: take the radio for good and put the chip to sleep.
+ *
+ * The same moves as a session — mark it taken so the listener stays parked,
+ * wake a listener blocked in recv, then wait for the lock — except that
+ * nothing ever gives the radio back. Nothing needs to: the next thing that
+ * happens to this firmware is a cold boot, and leaving the lock held is what
+ * guarantees no thread re-initialises the SX1262 in the half-second between
+ * here and the SoC going off.
+ *
+ * The lock is waited on with a bound rather than forever. The callers have
+ * already refused to power off during a DFU, so the only holder left is the
+ * listener inside one 500 ms slice; if it is somehow stuck, putting the chip
+ * to sleep under it is still better than not powering off at all. Sleep is a
+ * single SPI command and the listener's next recv simply fails.
+ *
+ * A radio that never answered at boot (a XIAO without its Wio-SX1262) has
+ * no pins configured and nothing to put to sleep; sx1262_gfsk_sleep() is a
+ * no-op then, which is the right answer.
+ */
+void gdfu_radio_off(void)
+{
+	gdfu_survey_stop();
+	gdfu_find_disarm();
+	atomic_set(&s_session, 1);
+	sx1262_gfsk_cancel();
+	if (k_mutex_lock(&s_radio, K_MSEC(2 * LISTEN_SLICE_MS)) != 0) {
+		LOG_WRN("radio lock not released in time — sleeping it anyway");
+	}
+	sx1262_gfsk_sleep();
+	s_radio_configured = false;
+	LOG_INF("SX1262 asleep for power-off");
 }
 
 void gdfu_session_end(void)

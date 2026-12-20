@@ -49,6 +49,12 @@
  *     exactly the kind of fact that would otherwise become an inverted
  *     constant somebody rediscovers later (Trap 1b).
  *
+ *     A board whose gate polarity changed between revisions (the Heltec
+ *     WiFi LoRa 32 V3) leaves `power-gpios` out and declares the gate as
+ *     `battery-gate-gpios` on `zephyr,user` instead, with
+ *     `battery-gate-auto-polarity`; battery.c then finds the level that
+ *     opens it on the board itself. See the comment at HAVE_GATE there.
+ *
  *  Optionally, either shape may add a charge-status input:
  *
  *         / { zephyr,user { charging-gpios = <&gpio0 17 GPIO_ACTIVE_LOW>; }; };
@@ -193,6 +199,14 @@ bool battery_last(struct battery_status *out);
  * hardware says so once at boot and is silent afterwards.
  */
 void battery_log_state(const char *when);
+
+/* Drive a `battery-gate-gpios` gate (see battery.c, HAVE_GATE) to the level
+ * that switches the divider off, for power_off.c before deep sleep. The gate
+ * is already off between samples; this makes it true at the moment the pads
+ * are held rather than merely likely. Does nothing on a board without such a
+ * gate, or before its polarity is known (no sample has been taken, so the
+ * pin is still at the board's own idle level, which is off). */
+void battery_gate_off(void);
 
 /* The percentage a given voltage corresponds to, exposed for tests. Pure. */
 uint8_t battery_percent_from_mv(uint16_t mv);

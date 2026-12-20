@@ -54,6 +54,78 @@ static const struct gpio_dt_spec s_charging =
 	GPIO_DT_SPEC_GET(BATT_USER_NODE, charging_gpios);
 #endif
 
+/*
+ * Optional divider gate driven from here instead of by the voltage-divider
+ * driver, for a board whose gate polarity is not a fixed fact of the board.
+ *
+ * The driver's own `power-gpios` is the right tool when the polarity is
+ * known, and stays the way every other board does it. But the driver reads
+ * the level from devicetree, and without CONFIG_PM_DEVICE it asserts the gate
+ * once at init and never lets go — so a board that shipped in two revisions
+ * with the gate *inverted* between them (the Heltec WiFi LoRa 32 V3: active
+ * low on early boards, active high on later ones, V3.2 on by MeshCore's
+ * account) can only be right on one of them
+ * that way. On the other, "asserted" switches the divider off for good and
+ * the pin reads the ~0 mV of a divider with nothing above it: a connected,
+ * charged LiPo reported as 0 %, with no error anywhere.
+ *
+ * So such a board leaves `power-gpios` out of the divider node and declares
+ * the gate here instead:
+ *
+ *     / { zephyr,user {
+ *             battery-gate-gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;
+ *             battery-gate-auto-polarity;
+ *     }; };
+ *
+ * The phandle flag is the polarity to use when nothing better is known. With
+ * `battery-gate-auto-polarity` the polarity is found on the board itself,
+ * in two steps, both on the first reading:
+ *
+ *  1. **The idle level**, as MeshCore does it (variants/heltec_v3,
+ *     HeltecV3Board.h: "Auto-detect correct ADC_CTRL pin polarity (different
+ *     for boards >3.2)"). The pin is read as an input with no pull of our
+ *     own, so the level is the one the board's own resistor holds it at —
+ *     and that resistor holds the switch *off*, on either revision, because a
+ *     divider that drained the cell while the ESP32 was in reset would be a
+ *     design fault. "On" is therefore the opposite of what the pin idles at.
+ *
+ *  2. **One sample at each level**, kept only if it disagrees clearly. Step 1
+ *     rests on a resistor nobody here has seen on every revision, and if it
+ *     is wrong the result is exactly the silent 0 % above. Driving the gate
+ *     the wrong way cannot hurt — it only leaves the divider switched off —
+ *     so trying both and keeping the one that sees a cell costs one extra
+ *     ADC conversion at boot and removes the guess. With no cell attached
+ *     both read ~0 and step 1's answer stands, which is all anyone could say.
+ *
+ * Between readings the gate is driven to its off level, so the divider draws
+ * nothing from the cell between samples (MeshCore does the same).
+ */
+#if defined(HAVE_DIVIDER) && DT_NODE_HAS_PROP(BATT_USER_NODE, battery_gate_gpios)
+#define HAVE_GATE 1
+#include <zephyr/drivers/gpio.h>
+BUILD_ASSERT(!DT_NODE_HAS_PROP(BATT_DIVIDER_NODE, power_gpios),
+	     "battery-gate-gpios replaces the divider's power-gpios; declare one, "
+	     "not both, or two owners fight over the pin");
+static const struct gpio_dt_spec s_gate =
+	GPIO_DT_SPEC_GET(BATT_USER_NODE, battery_gate_gpios);
+#define GATE_AUTO DT_PROP(BATT_USER_NODE, battery_gate_auto_polarity)
+/* The driver's power-on-sample-delay-us does not apply once the gate is not
+ * its own, so the same settling time is taken from the divider node. */
+#define GATE_SETTLE_US DT_PROP_OR(BATT_DIVIDER_NODE, power_on_sample_delay_us, 1000)
+/* How much higher the other level has to read before step 2 overrides step
+ * 1. Far above ADC noise, far below any cell: 0.5 V is a margin neither a
+ * settled reading nor the radio keying up comes near. */
+#define GATE_OVERRIDE_MV 500
+
+/* The *physical* level that switches the divider on; -1 until resolved.
+ * Raw levels throughout, because the point is to override the flag. */
+static int s_gate_on = -1;
+/* battery_read() runs on the system workqueue (the monitor) and on the
+ * mcumgr thread (BATTERY); a gate switched off by one in the middle of the
+ * other's sample would read as an empty cell. */
+static K_MUTEX_DEFINE(s_gate_lock);
+#endif
+
 /* Optional two-state charge-current control. Independent of whether the board
  * can *measure* a battery: the RAK4631 charges on its base board and reads a
  * divider, and a board could perfectly well offer the pin and no divider. */
@@ -151,6 +223,101 @@ bool battery_present(void)
 #define VBUS_STAT_PRESENT BIT(0)
 #endif
 
+#ifdef HAVE_GATE
+static int gate_drive(int level)
+{
+	return gpio_pin_configure(s_gate.port, s_gate.pin,
+				  level ? GPIO_OUTPUT_HIGH : GPIO_OUTPUT_LOW);
+}
+
+/* One sample with the gate at `level`, and the gate off again afterwards
+ * whatever happened. Returns the terminal voltage in mV, or a negative
+ * errno. */
+static int gate_sample_mv(int level, int64_t *mv)
+{
+	int rc = gate_drive(level);
+
+	if (rc == 0) {
+		k_usleep(GATE_SETTLE_US);
+		rc = sensor_sample_fetch(s_batt);
+	}
+	(void)gate_drive(!level);
+	if (rc != 0) {
+		return rc;
+	}
+
+	struct sensor_value val;
+
+	rc = sensor_channel_get(s_batt, SENSOR_CHAN_VOLTAGE, &val);
+	if (rc == 0) {
+		*mv = sensor_value_to_milli(&val);
+	}
+	return rc;
+}
+
+/* Decide s_gate_on, once. See the comment at HAVE_GATE for the two steps. */
+static void gate_resolve(void)
+{
+	if (s_gate_on >= 0) {
+		return;
+	}
+	if (!gpio_is_ready_dt(&s_gate)) {
+		LOG_ERR("battery: gate GPIO not ready");
+		return;
+	}
+
+	/* What the flag says, the fallback for everything below. */
+	int on = (s_gate.dt_flags & GPIO_ACTIVE_LOW) ? 0 : 1;
+
+	if (!GATE_AUTO) {
+		s_gate_on = on;
+		(void)gate_drive(!on);
+		return;
+	}
+
+	/* Step 1: the level the board's own resistor holds the pin at is
+	 * "off". Read before this file has ever driven it — nothing else may
+	 * (the BUILD_ASSERT above, and the board's overlay disables anything
+	 * upstream hung on the same pin). */
+	if (gpio_pin_configure(s_gate.port, s_gate.pin, GPIO_INPUT) == 0) {
+		k_busy_wait(100);
+		int idle = gpio_pin_get_raw(s_gate.port, s_gate.pin);
+
+		if (idle >= 0) {
+			on = !idle;
+		}
+	}
+
+	/* Step 2: try both, keep step 1 unless the other clearly sees more. */
+	int64_t mv_on = 0, mv_other = 0;
+	int rc_on = gate_sample_mv(on, &mv_on);
+	int rc_other = gate_sample_mv(!on, &mv_other);
+
+	if (rc_on == 0 && rc_other == 0 && mv_other > mv_on + GATE_OVERRIDE_MV) {
+		LOG_WRN("battery: gate idles %s but reads the cell only when "
+			"driven %s (%d mV vs %d mV) — using %s",
+			on ? "low" : "high", on ? "low" : "high",
+			(int)mv_other, (int)mv_on, on ? "low" : "high");
+		on = !on;
+	} else {
+		LOG_INF("battery: divider gate on = %s (%d mV on, %d mV off)",
+			on ? "high" : "low", (int)mv_on, (int)mv_other);
+	}
+	s_gate_on = on;
+}
+#endif /* HAVE_GATE */
+
+void battery_gate_off(void)
+{
+#ifdef HAVE_GATE
+	k_mutex_lock(&s_gate_lock, K_FOREVER);
+	if (s_gate_on >= 0) {
+		(void)gate_drive(!s_gate_on);
+	}
+	k_mutex_unlock(&s_gate_lock);
+#endif
+}
+
 int battery_read(struct battery_status *out)
 {
 	if (out == NULL) {
@@ -191,6 +358,24 @@ int battery_read(struct battery_status *out)
 		return -ENODEV;
 	}
 
+#ifdef HAVE_GATE
+	/* The gate is held for the whole sample; see s_gate_lock. */
+	int64_t gate_mv = 0;
+	int rc = -ENODEV;
+
+	k_mutex_lock(&s_gate_lock, K_FOREVER);
+	gate_resolve();
+	if (s_gate_on >= 0) {
+		rc = gate_sample_mv(s_gate_on, &gate_mv);
+	}
+	k_mutex_unlock(&s_gate_lock);
+	if (rc != 0) {
+		LOG_ERR("battery sample failed (%d)", rc);
+		return rc;
+	}
+	out->source = BATTERY_SOURCE_DIVIDER;
+	int64_t mv = gate_mv;
+#else
 	int rc = sensor_sample_fetch(s_batt);
 	if (rc != 0) {
 		LOG_ERR("battery sample failed (%d)", rc);
@@ -214,6 +399,7 @@ int battery_read(struct battery_status *out)
 	}
 
 	int64_t mv = sensor_value_to_milli(&val);
+#endif /* HAVE_GATE */
 	if (mv < 0) {
 		mv = 0;
 	} else if (mv > UINT16_MAX) {

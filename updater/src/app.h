@@ -28,6 +28,8 @@ void led_init(void);
 void led_set_state(enum led_state s);
 /* Called at high rate from the DFU stream loop; pct is 0..100. */
 void led_set_progress(uint8_t pct);
+/* Stop the blink thread and switch every LED off, for good (power_off.c). */
+void led_off(void);
 
 /* Storage bring-up: mount LittleFS, ensure /lfs1/config.txt exists with
  * defaults on first boot. Returns 0 on success, negative errno otherwise.

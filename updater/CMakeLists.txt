@@ -30,6 +30,7 @@ target_sources(app PRIVATE
   src/dfu_status.c
   src/dfu_transport.c
   src/ble_tx_power.c
+  src/power_off.c
 )
 
 # The 1200-baud touch that reboots an nRF52840 into its UF2/serial-DFU

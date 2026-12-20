@@ -131,7 +131,7 @@ export function describeSmpError(group, cmd, body) {
 export const OS_ID  = { ECHO: 0, RESET: 5, INFO: 7 };
 export const FSX_ID = {
   LIST: 0, MKDIR: 1, RMDIR: 2, MOVE: 3, STATVFS: 4, TRIGGER_DFU: 5, STOP_DFU: 6,
-  INSPECT: 7, CAPS: 8, SCAN: 9, SUBMIT_PIN: 10, BATTERY: 11,
+  INSPECT: 7, CAPS: 8, SCAN: 9, SUBMIT_PIN: 10, BATTERY: 11, POWER_OFF: 12,
 };
 
 /* enum battery_source in updater/src/battery.h. Bare ints on the wire, so a
@@ -824,6 +824,16 @@ export class SmpClient extends EventTarget {
    * with CONFIG_REBOOT=y, which registers OS_MGMT_ID_RESET. */
   osReset() {
     return this.request(MGMT_OP.WRITE_REQ, GRP.OS, OS_ID.RESET, {});
+  }
+  /* Switch the updater off until its wake key or RESET (fsx_mgmt.h,
+   * FSX_MGMT_ID_POWER_OFF). Resolves to `{ delay_ms, wake? }` — `wake` names
+   * the key, absent when only RESET wakes the board — and the link drops
+   * `delay_ms` later, which is the outcome asked for, not a lost link.
+   *
+   * Rejects with rc 10 (busy) while a DFU runs or this client's scan is
+   * running, and rc 8 (not supported) from firmware that predates it. */
+  fsxPowerOff() {
+    return this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.POWER_OFF, {});
   }
   /* --- img_mgmt: updating this device's own firmware -------------------
    *

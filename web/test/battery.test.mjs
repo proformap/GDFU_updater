@@ -159,6 +159,38 @@ for (const ov of overlays) {
 }
 t("at least two boards declare a divider", declaring >= 2, `found ${declaring}`);
 
+/* --- 5b. a gate whose polarity the board decides ----------------------- */
+
+/*
+ * The Heltec V3's GPIO37 opens the divider low on early boards and high on
+ * later ones. A fixed `power-gpios` flag is right on one revision and reads
+ * a charged cell as ~0 mV on the other, with no error. So that board hands
+ * the gate to battery.c, which probes it; the regression this catches is
+ * someone "tidying" it back into the divider node.
+ */
+{
+  const v3 = codeOf(overlayText("heltec_wifi_lora32_v3_esp32s3_procpu.overlay"));
+  const vbatt = v3.slice(v3.indexOf("&{/vbatt}"));
+  t("the Heltec V3 divider node has no power-gpios of its own",
+    !/power-gpios/.test(vbatt.slice(0, vbatt.indexOf("};"))));
+  t("...and declares the gate on zephyr,user with auto polarity",
+    /battery-gate-gpios\s*=\s*<&gpio1 5 GPIO_ACTIVE_LOW>/.test(v3) &&
+    /battery-gate-auto-polarity;/.test(v3));
+  t("...and keeps upstream's adc_ctrl domain off the same pin",
+    /&adc_ctrl\s*\{\s*status\s*=\s*"disabled";/.test(v3));
+
+  const bat = codeOf(batteryC);
+  t("battery.c refuses a board that declares both gates",
+    /BUILD_ASSERT\(!DT_NODE_HAS_PROP\(BATT_DIVIDER_NODE, power_gpios\)/.test(bat));
+  t("...reads the gate's idle level before driving it",
+    bat.indexOf("GPIO_INPUT)") > 0 &&
+    bat.indexOf("GPIO_INPUT)") < bat.indexOf("gate_sample_mv(on, &mv_on)"));
+  t("...tries both levels when probing",
+    /gate_sample_mv\(on, &mv_on\)/.test(bat) && /gate_sample_mv\(!on, &mv_other\)/.test(bat));
+  t("...and switches the divider off again after every sample",
+    /\(void\)gate_drive\(!level\);/.test(bat));
+}
+
 /* --- 5c. the charge-current control ------------------------------------- */
 
 /*

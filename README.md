@@ -49,7 +49,8 @@ built for the same frequency profile as the updater's `gdfu_profile`.
   3. Confirm, and watch the progress on the screen.
 - **So do the Heltec V4, V3, T096 and Station G2 boards, with their one button:** a short press moves to
   the next line, a press held for 0.6 s selects it. Lists end in a
-  "< Back" line; a running flash stops with two holds.
+  "< Back" line; a running flash stops with two holds. The target list
+  ends in "Power off" (see [Power off](#power-off)).
 - **The ThinkNode M1 and M5 work the same way on their e-paper screens:**
   the page key (M5: Next Page) taps and holds as above, and the other key
   (M1: function, M5: Previous Page) selects in one press.
@@ -171,6 +172,72 @@ Away from a computer the board needs 5 V on USB-C or a LiPo cell.
 - **LiPo cell:** check the polarity; the pads have no reverse protection.
   `fast_charge=1` raises the XIAO nRF52840's charge current from 50 to
   100 mA.
+- **Heltec WiFi LoRa 32 V3 battery reading:** the switch in front of its
+  battery divider (GPIO37) is driven the opposite way on later revisions
+  (V3.2 on). The updater works out which way on the first reading and logs
+  it at boot (`battery: divider gate on = high ...`). A reading near 0 mV
+  with a cell plugged in means that detection failed; please report the
+  boot log and the revision printed on the board.
+
+#### Power off
+
+A board on a LiPo with no power switch keeps draining it while it waits.
+**Power off** puts it into the lowest-power state its chip has until you
+wake it:
+
+- **From the web client:** the **Power off** button, next to Reboot. It asks
+  first, closes the scanner if it is open, and is disabled while a DFU or a
+  transfer (upload, download, config save) runs.
+  The Bluetooth link drops about 0.75 s later; that is the expected result.
+- **From the screen:** the last line of the target list is **Power off**.
+  Select it, then confirm (one-button boards: tap to *Power off*, hold;
+  joystick: press). Let go of the button when the screen says so: a key
+  still held down would wake the board straight away. After 10 s it goes
+  off anyway, and then only RESET wakes it.
+- **Refused while busy:** during a DFU; while the web client's scanner is
+  running (stop it and try again); and while a file or an updater image is
+  being uploaded, over any route (the web client, or SMP from nRF Connect
+  Device Manager), until 5 s after the last chunk. Once a power-off is
+  under way, new uploads are refused instead. The screen's own background
+  listening for targets does not count; power-off stops it. There is no
+  automatic power-off: the board goes off only when asked.
+
+Before going off it drops the Bluetooth link, puts the SX1262 to sleep,
+switches off the LEDs and the display, and switches off the rails a GPIO
+controls (Vext on the Heltec V3, the battery-divider gate).
+
+| board | chip state | wake with |
+|---|---|---|
+| Heltec WiFi LoRa 32 V3 | ESP32-S3 deep sleep | **PRG** or **RST** |
+| Heltec WiFi LoRa 32 V4, V4 R8, Wireless Stick Lite V3 | ESP32-S3 deep sleep | PRG or RST |
+| Elecrow ThinkNode M5 | ESP32-S3 deep sleep | Next Page or RESET |
+| B&Q Station G2 | ESP32-S3 deep sleep | RESET only (its key is on GPIO38, not an RTC pad) |
+| Seeed XIAO ESP32S3 + Wio-SX1262 | ESP32-S3 deep sleep | RESET only (no user key in its devicetree) |
+| Seeed Wio Tracker L1, Heltec T096 | nRF52840 System OFF | the user button or RESET |
+| Elecrow ThinkNode M1 | nRF52840 System OFF | the page button or RESET |
+| RAK4631, XIAO nRF52840 + Wio-SX1262 | nRF52840 System OFF | RESET only (no user key) |
+
+The wake key is whatever the board's devicetree calls `sw0`.
+
+A wake is a full restart, as after RESET. The web client's log and the
+screen name the wake key the firmware found. **Tried on hardware on the
+Heltec V3 only** (power off from the web client and from the menu, wake with
+PRG and with RST); the other rows follow from each board's devicetree.
+
+Things to know:
+
+- **ESP32-S3:** the wake key must sit on an RTC pad (GPIO0–21); the
+  firmware checks, and says "RESET only" when it does not. Opening a serial
+  monitor on a board whose USB-serial chip drives EN (the V3's CP2102) also
+  resets it, and that wakes it too.
+- **ThinkNode M1:** its peripheral rail is marked always-on and is left on,
+  so the flash, radio and e-paper stay powered (the radio asleep). The
+  e-paper shows "Powered off" and how to wake the board.
+- **A blank screen is not "off".** The display blanks after 120 s without
+  a key press (`CONFIG_APP_UI_BLANK_S`) while the board keeps running; any
+  key brings it back. After a power-off the LED stops blinking too.
+- **Old firmware** answers the web client's Power off with "not supported";
+  update the updater first.
 
 ## Configuration
 

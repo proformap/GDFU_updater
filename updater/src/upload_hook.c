@@ -22,10 +22,12 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/mgmt/mcumgr/mgmt/callbacks.h>
 #include <zephyr/mgmt/mcumgr/grp/fs_mgmt/fs_mgmt_callbacks.h>
+#include <zephyr/mgmt/mcumgr/grp/img_mgmt/img_mgmt_callbacks.h>
 #include <string.h>
 #include <stdbool.h>
 #include "app.h"
 #include "firmware_inspect.h"
+#include "power_off.h"
 
 LOG_MODULE_REGISTER(upload_hook, LOG_LEVEL_INF);
 
@@ -129,8 +131,19 @@ static enum mgmt_cb_return fs_access_cb(uint32_t event,
 		return MGMT_CB_OK;
 	}
 
+	/* The board is about to go off; a chunk accepted now could only be
+	 * left half-written. power_off.h. */
+	if (power_off_pending()) {
+		LOG_WRN("refusing upload of %s — powering off", ev->filename);
+		*rc = MGMT_ERR_EBUSY;
+		*group = MGMT_GROUP_ID_FS;
+		return MGMT_CB_ERROR_RC;
+	}
+
 	const char *why = NULL;
 	if (firmware_name_acceptable(ev->filename, &why)) {
+		/* Per chunk: keeps a power-off away while it moves. */
+		power_off_note_transfer();
 		return MGMT_CB_OK;
 	}
 
@@ -138,6 +151,34 @@ static enum mgmt_cb_return fs_access_cb(uint32_t event,
 	*rc = MGMT_ERR_ENOTSUP;
 	*group = MGMT_GROUP_ID_FS;
 	return MGMT_CB_ERROR_RC;
+}
+
+/* The third upload path: img_mgmt, the updater updating itself. Called
+ * before every image chunk is written (MCUMGR_GRP_IMG_UPLOAD_CHECK_HOOK,
+ * prj.conf), so it does for a power-off what fs_access_cb does for files:
+ * refuse the chunk while one is pending, otherwise note the activity. An
+ * image cut half-written is harmless to the running one, but it is a wasted
+ * transfer and a slot left for the next upload to erase. */
+static enum mgmt_cb_return img_chunk_cb(uint32_t event,
+					enum mgmt_cb_return prev_status,
+					int32_t *rc, uint16_t *group,
+					bool *abort_more, void *data,
+					size_t data_size)
+{
+	ARG_UNUSED(prev_status); ARG_UNUSED(abort_more);
+	ARG_UNUSED(data); ARG_UNUSED(data_size);
+
+	if (event != MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK) {
+		return MGMT_CB_OK;
+	}
+	if (power_off_pending()) {
+		LOG_WRN("refusing image chunk — powering off");
+		*rc = MGMT_ERR_EBUSY;
+		*group = MGMT_GROUP_ID_IMAGE;
+		return MGMT_CB_ERROR_RC;
+	}
+	power_off_note_transfer();
+	return MGMT_CB_OK;
 }
 
 static struct mgmt_callback fs_cb = {
@@ -150,10 +191,16 @@ static struct mgmt_callback fs_deny_cb = {
 	.event_id = MGMT_EVT_OP_FS_MGMT_FILE_ACCESS,
 };
 
+static struct mgmt_callback img_chunk_hook = {
+	.callback = img_chunk_cb,
+	.event_id = MGMT_EVT_OP_IMG_MGMT_DFU_CHUNK,
+};
+
 static int register_fs_hook(void)
 {
 	mgmt_callback_register(&fs_cb);
 	mgmt_callback_register(&fs_deny_cb);
+	mgmt_callback_register(&img_chunk_hook);
 	LOG_INF("fs_mgmt upload hooks registered");
 	return 0;
 }

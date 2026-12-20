@@ -22,6 +22,7 @@
 #include "survey.h"
 #include "battery.h"
 #include "app.h"
+#include "power_off.h"
 
 LOG_MODULE_REGISTER(dfu_runner, LOG_LEVEL_INF);
 
@@ -482,7 +483,11 @@ int dfu_runner_start(const char *zip_path, const char *pin)
 	}
 
 	k_mutex_lock(&s_lock, K_FOREVER);
-	if (s_busy) {
+	/* A power-off already scheduled wins over a run asked for after it:
+	 * the radio is about to be put to sleep under the run, and a target
+	 * left in its bootloader half-written is the one outcome a power-off
+	 * exists to avoid. power_off.c checks the other direction. */
+	if (s_busy || power_off_pending()) {
 		k_mutex_unlock(&s_lock);
 		return -EBUSY;
 	}

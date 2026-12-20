@@ -14,6 +14,14 @@
  * plus CONFIRM between FILES and RUN, because a joystick in a pocket is a
  * button that gets pressed, and START erases the target's application.
  *
+ * And one thing that is not about a run: a "Power off" row at the end of
+ * TARGETS (power_off.h), for a board on a battery with no switch. It has its
+ * own confirmation, POWER, for the same pocket reason, and then OFF, which
+ * says how to wake the board and asks for the key to be let go of: both
+ * wake mechanisms are level-triggered, and the long press that chose the
+ * row is still down. The row is last so a tap-tap-hold meant for a target
+ * can at worst reach POWER, which still asks.
+ *
  * **Nothing here is a second implementation of anything.** Targets come from
  * survey_get() — the rows the browser's scanner shows, ID already a pin —
  * a run is dfu_runner_start() with that pin, and progress is the dfu_status
@@ -87,6 +95,7 @@
 #include "dfu_status.h"
 #include "gdfu.h"
 #include "survey.h"
+#include "power_off.h"
 
 LOG_MODULE_REGISTER(ui, LOG_LEVEL_INF);
 
@@ -128,7 +137,15 @@ BUILD_ASSERT(DT_PROP_LEN(LONGPRESS_NODE, input_codes) == 1 &&
 enum { CONFIRM_CANCEL, CONFIRM_START, CONFIRM_ROWS };
 #endif
 
-enum screen { S_TARGETS, S_FILES, S_CONFIRM, S_RUN };
+enum screen { S_TARGETS, S_FILES, S_CONFIRM, S_RUN, S_POWER, S_OFF };
+
+/* TARGETS ends with a "Power off" row where the build can power off. */
+#define POWER_ROW IS_ENABLED(CONFIG_POWEROFF)
+
+/* Not an input code: ui_power_off()'s request, through the same queue as the
+ * keys so it is handled on this thread, between two frames, never in the
+ * middle of one. */
+#define KEY_POWER_OFF 0xFFFFu
 
 struct file_row {
 	char     name[NAME_MAX_UI];
@@ -158,6 +175,8 @@ static bool s_survey_fresh = true;   /* next survey_start() resets the table */
 /* For a rate that excludes START's erase: the first progress seen. */
 static uint32_t s_rate_sent0;
 static int64_t s_rate_t0;
+/* Given once the last frame is on the panel; see ui_power_off(). */
+static K_SEM_DEFINE(s_off_done, 0, 1);
 
 static void on_input(struct input_event *evt, void *user_data)
 {
@@ -422,6 +441,17 @@ static void load_files(void)
 
 /* ---- Screens ----------------------------------------------------------- */
 
+/* TARGETS' rows: the targets, then "Power off". */
+static size_t target_rows(void)
+{
+	return s_ntargets + (POWER_ROW ? 1 : 0);
+}
+
+static bool on_power_row(void)
+{
+	return POWER_ROW && s_sel == (int)s_ntargets;
+}
+
 static void draw_targets(void)
 {
 	const struct app_config *cfg = app_config_current();
@@ -443,20 +473,38 @@ static void draw_targets(void)
 		} else {
 			text(2, "Listening for GDFU");
 			text(3, "beacons...");
-			text(5, "Target: 'start ota'");
+			text(4, "Target: 'start ota'");
+		}
+		if (POWER_ROW) {
+			/* The only row: the cursor is on it, as FILES' Back. */
+			s_sel = s_top = 0;
+			text(6, " Power off");
+			invert_row(6);
+			footer(ONE_BUTTON ? "hold: power off" : ">power off");
+			return;
 		}
 		footer(ONE_BUTTON ? "tap=next hold=select" : "");
 		return;
 	}
-	list_clamp(s_ntargets);
-	for (int i = 0; i < LIST_ROWS && s_top + i < (int)s_ntargets; i++) {
-		const struct survey_row *r = &s_targets[s_top + i];
+	list_clamp(target_rows());
+	for (int i = 0; i < LIST_ROWS && s_top + i < (int)target_rows(); i++) {
+		int row = s_top + i;
 
-		/* "gdfu:7BEB7A0C" -> the 8 digits */
-		textf(1 + i, "%-11.11s %s", board_short(r), r->id + 5);
-		if (s_top + i == s_sel) {
+		if (row == (int)s_ntargets) {
+			text(1 + i, " Power off");
+		} else {
+			const struct survey_row *r = &s_targets[row];
+
+			/* "gdfu:7BEB7A0C" -> the 8 digits */
+			textf(1 + i, "%-11.11s %s", board_short(r), r->id + 5);
+		}
+		if (row == s_sel) {
 			invert_row(1 + i);
 		}
+	}
+	if (on_power_row()) {
+		footer(ONE_BUTTON ? "hold: power off" : ">power off");
+		return;
 	}
 	const struct survey_row *r = &s_targets[s_sel];
 	char hint[32];   /* text() cuts it to the panel */
@@ -542,6 +590,57 @@ static void draw_confirm(void)
 	text(6, "Press: START");
 	footer("<cancel");
 #endif
+}
+
+/* How the board comes back, in the panel's 21 columns. */
+static void wake_lines(int row)
+{
+	const char *key = power_off_wake_label();
+
+	if (key != NULL) {
+		textf(row, "Wake: %s", key);
+		text(row + 1, "  or RESET");
+	} else {
+		text(row, "Wake: RESET only");
+	}
+}
+
+/* Why the last "Power off" was refused, shown on POWER itself for a few
+ * seconds. Not a footer note: the refusal must be impossible to miss, and a
+ * jump back to TARGETS looked exactly like nothing having happened. */
+#define POWER_REFUSED_MS 4000
+static const char *s_refused[2];
+static int64_t s_refused_until;
+
+static void draw_power(void)
+{
+	text(0, "Power off?");
+	wake_lines(1);
+	if (k_uptime_get() < s_refused_until) {
+		text(3, s_refused[0]);
+		text(4, s_refused[1]);
+		invert_row(3);
+		invert_row(4);
+	}
+#if ONE_BUTTON
+	s_sel = CLAMP(s_sel, 0, CONFIRM_ROWS - 1);
+	text(5, " Cancel");
+	text(6, " Power off");
+	invert_row(s_sel == CONFIRM_START ? 6 : 5);
+	footer("tap=next hold=select");
+#else
+	text(6, "Press: power off");
+	footer("<cancel");
+#endif
+}
+
+static void draw_off(void)
+{
+	text(0, "Powering off...");
+	wake_lines(2);
+	if (power_off_wake_label() != NULL) {
+		text(5, "Release the button.");
+	}
 }
 
 static void draw_run(const struct dfu_status_view *v)
@@ -635,6 +734,41 @@ static void start_run(void)
 	enter_screen(S_RUN);
 }
 
+/* POWER's "yes". The off sequence runs on power_off.c's thread; this one
+ * keeps drawing OFF until ui_power_off() asks for the last frame. */
+static void start_power_off(void)
+{
+	int rc = power_off_request();
+
+	if (rc) {
+		/* Stays on POWER, with the reason over the wake lines, so the
+		 * same row can be chosen again once it has passed. Which of the
+		 * two is asked again here; power_off_request() refuses for
+		 * either, and the person holding the board wants to know which
+		 * one to wait for. */
+		bool transfer = power_off_transfer_busy();
+		bool run = dfu_runner_busy();
+
+		LOG_WRN("power-off refused: rc=%d (%s)", rc,
+			run ? "DFU running" : transfer ? "transfer running" : "unsupported");
+		if (rc != -EBUSY) {
+			s_refused[0] = " Power-off is not";
+			s_refused[1] = " in this build.";
+		} else {
+			/* Neither, with -EBUSY: the one that refused ended in
+			 * the instant since. Still worth a retry. */
+			s_refused[0] = run      ? " Not now: a flash"
+				     : transfer ? " Not now: an upload"
+						: " Not now: busy";
+			s_refused[1] = " is running. Retry.";
+		}
+		s_refused_until = k_uptime_get() + POWER_REFUSED_MS;
+		return;
+	}
+	LOG_INF("power-off chosen on the display");
+	enter_screen(S_OFF);
+}
+
 /* Two presses within STOP_ARM_MS: the first arms, the second stops. */
 static void stop_press(void)
 {
@@ -653,10 +787,14 @@ static void stop_press(void)
 static void on_key_one(uint16_t code, const struct dfu_status_view *v)
 {
 	bool running = v->running || dfu_runner_busy();
-	int n = s_screen == S_TARGETS ? (int)s_ntargets
+	int n = s_screen == S_TARGETS ? (int)target_rows()
 	      : s_screen == S_FILES   ? (int)file_rows()
-	      : s_screen == S_CONFIRM ? CONFIRM_ROWS : 0;
+	      : s_screen == S_CONFIRM ? CONFIRM_ROWS
+	      : s_screen == S_POWER   ? CONFIRM_ROWS : 0;
 
+	if (s_screen == S_OFF) {
+		return;   /* on its way; nothing left to choose */
+	}
 	if (code == KEY_NEXT) {
 		if (s_screen == S_RUN) {
 			if (!running) {   /* the result: any press leaves it */
@@ -673,7 +811,9 @@ static void on_key_one(uint16_t code, const struct dfu_status_view *v)
 	}
 	switch (s_screen) {
 	case S_TARGETS:
-		if (s_ntargets > 0) {
+		if (on_power_row()) {
+			enter_screen(S_POWER);
+		} else if (s_ntargets > 0) {
 			s_target = s_targets[CLAMP(s_sel, 0, (int)s_ntargets - 1)];
 			enter_screen(S_FILES);
 			load_files();
@@ -703,6 +843,15 @@ static void on_key_one(uint16_t code, const struct dfu_status_view *v)
 			enter_screen(S_TARGETS);
 		}
 		break;
+	case S_POWER:
+		if (s_sel == CONFIRM_START) {
+			start_power_off();
+		} else {
+			enter_screen(S_TARGETS);
+		}
+		break;
+	case S_OFF:
+		break;
 	}
 }
 #endif
@@ -712,9 +861,12 @@ static void on_key(uint16_t code, const struct dfu_status_view *v)
 #if ONE_BUTTON
 	on_key_one(code, v);
 #else
-	int n = s_screen == S_TARGETS ? (int)s_ntargets
+	int n = s_screen == S_TARGETS ? (int)target_rows()
 	      : s_screen == S_FILES   ? (int)s_nfiles : 0;
 
+	if (s_screen == S_OFF) {
+		return;   /* on its way; nothing left to choose */
+	}
 	switch (code) {
 	case INPUT_KEY_UP:
 		s_sel = MAX(s_sel - 1, 0);
@@ -731,7 +883,9 @@ static void on_key(uint16_t code, const struct dfu_status_view *v)
 
 	switch (s_screen) {
 	case S_TARGETS:
-		if (fwd && s_ntargets > 0) {
+		if (fwd && on_power_row()) {
+			enter_screen(S_POWER);
+		} else if (fwd && s_ntargets > 0) {
 			s_target = s_targets[s_sel];
 			enter_screen(S_FILES);
 			load_files();
@@ -764,6 +918,16 @@ static void on_key(uint16_t code, const struct dfu_status_view *v)
 			s_survey_fresh = true;
 			enter_screen(S_TARGETS);
 		}
+		break;
+	case S_POWER:
+		/* Enter only, as CONFIRM: Right is how you got here. */
+		if (code == INPUT_KEY_ENTER) {
+			start_power_off();
+		} else if (back) {
+			enter_screen(S_TARGETS);
+		}
+		break;
+	case S_OFF:
 		break;
 	}
 #endif
@@ -823,6 +987,60 @@ static void push(bool by_key)
 	s_epd_sig = s_sig;
 	s_epd_shown = true;
 	s_epd_last = now;
+}
+
+/*
+ * power_off.c's step 6, run on this thread: the last frame, then nothing.
+ *
+ * An LCD or OLED is blanked — the SSD1306's "display off", the T096's
+ * backlight through its wrapper — because a lit panel on a board that is
+ * otherwise off is the drain this whole feature exists to remove, and on a
+ * board whose panel rail stays up through System OFF it is all that turns it
+ * off. E-paper keeps its image unpowered, so it gets a final full refresh
+ * saying the board is off and how to wake it, which then stays readable on
+ * a dead board for as long as anyone cares to look.
+ *
+ * Never returns: power_off.c holds the radio and the rails from here on, and
+ * a frame drawn after this would be drawn on a panel whose power is about to
+ * go, if it has not gone already.
+ */
+static void ui_shutdown(void)
+{
+	if (s_epd && !s_blanked) {
+		cfb_framebuffer_clear(disp, false);
+		s_sig = 2166136261u;
+		sig_int(S_OFF);
+		text(0, "Powered off.");
+		wake_lines(2);
+		s_epd_full_due = true;
+		push(true);
+	} else if (!s_epd) {
+		display_blanking_on(disp);
+		s_blanked = true;
+	}
+	LOG_INF("display released for power-off");
+	k_sem_give(&s_off_done);
+	for (;;) {
+		k_sleep(K_FOREVER);
+	}
+}
+
+void ui_power_off(void)
+{
+	uint16_t code = KEY_POWER_OFF;
+
+	/* Keys still queued mean nothing now, and a full queue must not drop
+	 * this one. */
+	k_msgq_purge(&s_keys);
+	if (k_msgq_put(&s_keys, &code, K_MSEC(100)) != 0) {
+		LOG_WRN("display did not take the power-off request");
+		return;
+	}
+	/* An e-paper full refresh is ~2 s; give it room, but do not let a
+	 * stuck display keep the board on. */
+	if (k_sem_take(&s_off_done, K_SECONDS(5)) != 0) {
+		LOG_WRN("display did not finish in time — powering off anyway");
+	}
 }
 
 static void ui_thread(void *a, void *b, void *c)
@@ -893,6 +1111,10 @@ static void ui_thread(void *a, void *b, void *c)
 		busy = dfu_runner_busy();
 		dfu_status_get(&v);
 
+		if (key && code == KEY_POWER_OFF) {
+			ui_shutdown();
+		}
+
 		/* A run starting or ending — from here, the browser or
 		 * auto_flash — is worth waking up for and owns the screen. */
 		if (busy != was_busy) {
@@ -934,6 +1156,8 @@ static void ui_thread(void *a, void *b, void *c)
 		case S_FILES:   draw_files();   break;
 		case S_CONFIRM: draw_confirm(); break;
 		case S_RUN:     draw_run(&v);   break;
+		case S_POWER:   draw_power();   break;
+		case S_OFF:     draw_off();     break;
 		}
 		push(key);
 	}
