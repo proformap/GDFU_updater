@@ -423,6 +423,16 @@ static void run_thread(void *a, void *b, void *c)
 			led_set_state(LED_STATE_DONE_OK);
 			dfu_status_finish(DFU_STATUS_RESULT_OK);
 			goto done;
+		case DFU_KEY_REQUIRED:
+			/* The same START gets the same answer, so no retry. */
+			LOG_ERR("DFU runner: '%s' needs a key — not trying again",
+				target.name);
+			if (chained_from_bl) {
+				LOG_ERR("%s was delivered before, so it has no "
+					"application now", chain_bl);
+			}
+			status_result = dfu_status_from_dfu_result((int)r);
+			goto fail;
 		case DFU_CONNECT_FAILED:
 		case DFU_TARGET_REJECTED:
 			/* The target is awake and in its bootloader; send again

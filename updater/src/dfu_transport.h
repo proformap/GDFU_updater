@@ -31,6 +31,7 @@ enum dfu_result {
 	DFU_REMOTE_ERROR,          /* the target refused a request */
 	DFU_FS_ERROR,              /* could not read the local package */
 	DFU_TARGET_REJECTED,       /* the target refused the image itself (CRC) */
+	DFU_KEY_REQUIRED,          /* the target only takes updates sealed with its key */
 };
 
 #define DFU_TARGET_NAME_MAX 64

@@ -59,6 +59,7 @@ export const RESULT = {
   AUTH_FAILED: 15,
   UNREACHABLE_TARGET: 16,
   NO_APP_RULE: 17,
+  KEY_REQUIRED: 18,
 };
 
 /* Present tense, and phrased as what the device is doing rather than as the
@@ -119,6 +120,8 @@ export const RESULT_LABEL = {
     "the target's application — and ble_firmware_mapping picked the " +
     "bootloader again for it. The target is waiting in GDFU with nothing to " +
     "boot: flash its application by hand from the file list",
+  [RESULT.KEY_REQUIRED]: "this node needs a key — it only accepts an update " +
+    "sealed with its key, and refused this one before erasing anything",
 };
 
 /* Results the operator can answer by supplying a PIN. Named rather than

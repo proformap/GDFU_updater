@@ -314,6 +314,7 @@ static const char *nack_str(int code)
 	case GDFU_NACK_FLASH:      return "flash error on the target";
 	case GDFU_NACK_RADIO:      return "target radio fault";
 	case GDFU_NACK_BUSY:       return "target busy with another session";
+	case GDFU_NACK_AUTH:       return "this node needs a key";
 	default:                   return "unknown";
 	}
 }
@@ -421,6 +422,9 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	}
 	if (rc > 0) {
 		LOG_ERR("START refused: NACK %d (%s)", rc, nack_str(rc));
+		if (rc == GDFU_NACK_AUTH) {
+			result = DFU_KEY_REQUIRED;
+		}
 		goto out;   /* nothing was erased: no ABORT needed */
 	}
 	started = true;

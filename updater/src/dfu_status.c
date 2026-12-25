@@ -413,6 +413,7 @@ enum dfu_status_result dfu_status_from_dfu_result(int dfu_result)
 	case DFU_REMOTE_ERROR:         return DFU_STATUS_RESULT_REMOTE_ERROR;
 	case DFU_FS_ERROR:             return DFU_STATUS_RESULT_FS_ERROR;
 	case DFU_TARGET_REJECTED:      return DFU_STATUS_RESULT_TARGET_REJECTED;
+	case DFU_KEY_REQUIRED:         return DFU_STATUS_RESULT_KEY_REQUIRED;
 	/* DFU_BUTTONLESS_TRIGGERED is not terminal — the runner rescans — so
 	 * it never reaches here. Anything unexpected is a remote error rather
 	 * than a silent success. */

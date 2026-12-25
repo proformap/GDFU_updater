@@ -114,6 +114,28 @@ const reseal = (b) => {
     body("gdfu_run").length > 0 && !/gdfu_cancel_clear\(\)/.test(body("gdfu_run")));
 }
 
+/* --- a node that needs a key ----------------------------------------------
+ *
+ * It answers a plain START with NACK 16, every time. Retrying cost four more
+ * refusals and cooldowns and ended in "the target rejected the transfer",
+ * which does not say what to do. Found on hardware. */
+{
+  const read = (f) => readFileSync(join(SRC, f), "utf8");
+  const tp = read("transport_gdfu.c");
+  t("NACK 16 is named in the log",
+    /case GDFU_NACK_AUTH:\s*return "this node needs a key";/.test(tp));
+  const refused = /LOG_ERR\("START refused[\s\S]*?goto out;/.exec(tp)?.[0] ?? "";
+  t("a START refused with it has its own result",
+    /if \(rc == GDFU_NACK_AUTH\) \{\s*result = DFU_KEY_REQUIRED;/.test(refused));
+  const arm = /case DFU_KEY_REQUIRED:([\s\S]*?)\n\t\tcase /.exec(read("dfu_runner.c"))?.[1] ?? "";
+  t("the runner ends the run on it, without another attempt",
+    /goto fail;\s*$/.test(arm) && !/attempt\+\+|runner_sleep/.test(arm));
+  t("...and reports it as such",
+    /case DFU_KEY_REQUIRED:\s*return DFU_STATUS_RESULT_KEY_REQUIRED;/.test(read("dfu_status.c")));
+  const shown = /case DFU_STATUS_RESULT_KEY_REQUIRED:\s*return "([^"]+)"/.exec(read("ui.c"))?.[1] ?? "";
+  t("the display names it within its 21 columns", /key/.test(shown) && shown.length <= 21, shown);
+}
+
 /* --- the compiled codec ------------------------------------------------- */
 let cc = null;
 for (const candidate of ["cc", "gcc", "clang"]) {

@@ -84,10 +84,10 @@ const build = (name, main, ...more) => {
   const bin = join(dir, name);
   execFileSync(cc, ["-O1", "-Wall", "-Wextra", "-Werror", "-I", SRC, "-o", bin,
                     join(HARNESS, main), ...more], { stdio: "pipe" });
-  return (lines) => {
+  return (lines, answers = lines.length) => {
     const out = execFileSync(bin, { input: lines.join("\n") + "\n", maxBuffer: 1 << 26 })
       .toString().trim().split("\n");
-    if (out.length !== lines.length) throw new Error(`${out.length} answers to ${lines.length}`);
+    if (out.length !== answers && answers) throw new Error(`${out.length} answers to ${lines.length}`);
     return out;
   };
 };
@@ -110,6 +110,12 @@ const one = (line) => run([line])[0];
     "gdfu_seal_abort,gdfu_seal_data,gdfu_seal_start,gdfu_seal_wipe");
   same("sizes: 184 plain bytes per DATA, 36-byte START, 8-byte tag", one("const"),
     "GDFU_SEAL_MAX_PLAIN=184 GDFU_SEAL_START_LEN=36 GDFU_SEAL_TAG_LEN=8");
+}
+
+/* --- the new codes --------------------------------------------------------- */
+{
+  const got = frame(["const"], 0);
+  for (const [k, v] of Object.entries(V.codes)) t(`${k} = ${v}`, got.includes(`${k}=${v}`));
 }
 
 /* --- published AES and CMAC examples -------------------------------------- */

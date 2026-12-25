@@ -96,6 +96,7 @@ enum gdfu_nack {
 	GDFU_NACK_FLASH      = 11,
 	GDFU_NACK_RADIO      = 13,
 	GDFU_NACK_BUSY       = 14,
+	GDFU_NACK_AUTH       = 16,   /* the target holds a node key: START not sealed for it */
 };
 
 struct gdfu_frame {

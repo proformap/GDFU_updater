@@ -353,6 +353,7 @@ static const char *result_str(uint8_t r)
 	case DFU_STATUS_RESULT_AUTH_FAILED:        return "PIN rejected";
 	case DFU_STATUS_RESULT_UNREACHABLE_TARGET: return "Wrong kind of target";
 	case DFU_STATUS_RESULT_NO_APP_RULE:        return "No app rule";
+	case DFU_STATUS_RESULT_KEY_REQUIRED:       return "Node needs a key";
 	default:                                   return "";
 	}
 }

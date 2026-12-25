@@ -1,5 +1,5 @@
 {
-  "_source": "\"GDFU authenticated transfer\", proposed revision of recrof's draft, 25 December 2026, section \"Test vectors\". Copied from that document, never from this implementation's output. The master key vectors [P10] are left out: the updater does no HKDF.",
+  "_source": "\"GDFU authenticated transfer\", proposed revision of recrof's draft, 25 December 2026, sections \"Test vectors\" and \"New codes\". Copied from that document, never from this implementation's output. The master key vectors [P10] are left out: the updater does no HKDF.",
   "inputs": {
     "node_key": "000102030405060708090A0B0C0D0E0F",
     "challenge": "101112131415161718191A1B1C1D1E1F",
@@ -7,6 +7,10 @@
     "target_id": "01020304",
     "session_id": "A1A2A3A4A5A6A7A8",
     "profile": 2
+  },
+  "codes": {
+    "GDFU_CAP_AUTH": 2,
+    "GDFU_NACK_AUTH": 16
   },
   "fingerprint": "106F7ACF",
   "k_enc": "B39033EE817B4D902430930CA518D7B3",

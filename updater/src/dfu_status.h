@@ -164,6 +164,14 @@ enum dfu_status_result {
 	 * Not retried: the mapping is the same on every attempt.
 	 */
 	DFU_STATUS_RESULT_NO_APP_RULE        = 17,
+
+	/* The target holds a node key and refused an update that was not sealed
+	 * with it (GDFU NACK 16), before it erased anything. Not _AUTH_REQUIRED:
+	 * that one makes a client ask for a Bluetooth PIN.
+	 *
+	 * Not retried: the same START gets the same answer every time.
+	 */
+	DFU_STATUS_RESULT_KEY_REQUIRED       = 18,
 };
 
 /* Start a new run: clears the snapshot, starts the elapsed clock, and enters
