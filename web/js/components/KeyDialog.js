@@ -1,4 +1,4 @@
-import { ref, watch, nextTick } from "../vue.js";
+import { ref, watch, nextTick, onMounted, onUnmounted } from "../vue.js";
 import { keyPrompt, submitNodeKey, closeKeyPrompt } from "../store.js";
 import { nodeIdOf } from "../lib/node-key.js";
 import { onEscape } from "../lib/dialog.js";
@@ -17,6 +17,10 @@ import { onEscape } from "../lib/dialog.js";
  *
  * Nothing is sent, and nothing on the node is erased, until the key's
  * fingerprint matches the one the node announces.
+ *
+ * Small on purpose. In Bluefy on an iPhone, with the keyboard open, about
+ * 330 px are left, and both fields and the button have to fit in there.
+ * Whatever is not needed to fill in the form belongs under "More".
  */
 export default {
   name: "KeyDialog",
@@ -24,6 +28,7 @@ export default {
     const keyField = ref(null);
     const idField = ref(null);
     const error = ref("");
+    const errorBox = ref(null);
     const busy = ref(false);
     const copied = ref("");
 
@@ -41,6 +46,16 @@ export default {
       await nextTick();
       keyField.value?.focus();
     }, { flush: "post" });
+
+    /* The keyboard takes its space only after the field has the focus. */
+    const keepInView = () => {
+      if (keyPrompt.value && document.activeElement === keyField.value) {
+        keyField.value.scrollIntoView?.({ block: "nearest" });
+      }
+    };
+    watch(error, () => errorBox.value?.scrollIntoView?.({ block: "nearest" }), { flush: "post" });
+    onMounted(() => window.addEventListener("resize", keepInView));
+    onUnmounted(() => window.removeEventListener("resize", keepInView));
 
     async function submit() {
       if (busy.value) return;
@@ -80,68 +95,69 @@ export default {
     const copyId = () => copy("id", nodeIdOf(keyPrompt.value.addr));
     const copyKey = () => copy("key", keyField.value.value.trim());
 
-    return { keyPrompt, nodeIdOf, keyField, idField, error, busy, copied, close, submit, copyId, copyKey };
+    return { keyPrompt, nodeIdOf, keyField, idField, error, errorBox, busy, copied, close, submit, copyId, copyKey };
   },
   template: /* html */ `
     <div id="key-overlay" v-if="keyPrompt" @click.self="close">
       <div class="cfg-modal key-modal" role="dialog" aria-modal="true" aria-label="Node key">
         <div class="cfg-head">
           <span class="title">NODE KEY</span>
-          <span class="path">{{ keyPrompt.label }}</span>
           <span class="grow"></span>
           <button type="button" title="Close" :disabled="busy" @click="close">✕</button>
         </div>
 
         <form class="key-form" method="post" action="#" @submit.prevent="submit">
           <div class="cfg-body">
-            <p class="cfg-lede" v-if="keyPrompt.resume">
-              The update is waiting for this node's key. Until it is finished,
-              the node may have no firmware.
+            <p class="key-what" v-if="keyPrompt.resume">
+              The update of <b>{{ keyPrompt.label }}</b> is waiting for the key.
             </p>
-            <p class="cfg-lede" v-else>
-              This node only accepts an update from someone who has its key.
-              <b>{{ keyPrompt.name }}</b> is sent to exactly this node once the
-              key is right.
+            <p class="key-what" v-else>
+              <b>{{ keyPrompt.name }}</b> to <b>{{ keyPrompt.label }}</b>
             </p>
 
-            <div class="key-field">
+            <div class="key-line">
               <label for="node-key-id">Node ID</label>
-              <span class="key-line">
-                <input id="node-key-id" ref="idField" type="text" name="username" autocomplete="username"
-                       autocapitalize="off" autocorrect="off" spellcheck="false"
-                       :value="nodeIdOf(keyPrompt.addr)">
-                <button type="button" @click="copyId">{{ copied === "id" ? "Copied" : "Copy ID" }}</button>
-              </span>
+              <input id="node-key-id" ref="idField" type="text" name="username" autocomplete="username"
+                     autocapitalize="off" autocorrect="off" spellcheck="false"
+                     :value="nodeIdOf(keyPrompt.addr)">
             </div>
-
-            <div class="key-field">
+            <div class="key-line">
               <label for="node-key-secret">Key</label>
-              <span class="key-line">
-                <input id="node-key-secret" ref="keyField" type="password" name="password"
-                       autocomplete="current-password" required
-                       autocapitalize="off" autocorrect="off" spellcheck="false">
-                <button type="button" @click="copyKey">{{ copied === "key" ? "Copied" : "Copy key" }}</button>
-              </span>
+              <input id="node-key-secret" ref="keyField" type="password" name="password"
+                     autocomplete="current-password" required
+                     autocapitalize="off" autocorrect="off" spellcheck="false">
             </div>
 
-            <p class="cfg-lede">
-              Key fingerprint this node announces: <code>{{ keyPrompt.fingerprint }}</code>
-            </p>
-            <div class="cfg-banner warn" v-if="copied === 'key'">
-              The key is on the clipboard, where other apps can read it. Copy
-              something else once you have saved it.
-            </div>
-            <div class="cfg-banner err" role="alert" v-if="error">{{ error }}</div>
-            <p class="cfg-lede">
-              Keep this page open and connected until the update ends: every new
-              try needs the key again. This page forgets it afterwards and never
-              stores it.
-            </p>
+            <div class="cfg-banner err" role="alert" ref="errorBox" v-if="error">{{ error }}</div>
+
+            <details class="key-more">
+              <summary>More</summary>
+              <p v-if="keyPrompt.resume">
+                Until the update is finished, the node may have no firmware.
+              </p>
+              <p v-else>
+                This node only accepts an update from someone who has its key.
+                Nothing is sent before the key is right.
+              </p>
+              <p>
+                Every new try needs the key again. This page forgets it when
+                the update ends and never stores it.
+              </p>
+              <p>Fingerprint of the node's key: <code>{{ keyPrompt.fingerprint }}</code></p>
+              <p class="key-copy">
+                To save by hand:
+                <button type="button" @click="copyId">{{ copied === "id" ? "Copied" : "Copy ID" }}</button>
+                <button type="button" @click="copyKey">{{ copied === "key" ? "Copied" : "Copy key" }}</button>
+              </p>
+              <div class="cfg-banner warn" v-if="copied === 'key'">
+                The key is on the clipboard, where other apps can read it. Copy
+                something else once you have saved it.
+              </div>
+            </details>
           </div>
 
           <div class="cfg-foot">
-            <span class="grow"></span>
-            <button type="button" :disabled="busy" @click="close">Cancel</button>
+            <span class="key-stay">Keep this page open until the update ends.</span>
             <button type="submit" class="primary" :disabled="busy">
               {{ busy ? "Checking…" : keyPrompt.resume ? "Continue update" : "Start update" }}
             </button>
