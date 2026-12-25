@@ -74,8 +74,9 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 
 Everything happens in **[the web client](https://proformap.github.io/GDFU_updater/)**:
 
-- **Browser:** Chrome or Edge on desktop or Android. Firefox, Safari and iOS
-  have no Web Bluetooth.
+- **Browser:** Chrome or Edge on desktop or Android. Firefox and Safari have
+  no Web Bluetooth. On an iPhone, use the Bluefy browser: connecting,
+  scanning and the form for a node's key were tried there.
 - **Install:** none needed. It is a PWA: install it from the browser and it
   works offline.
 - **Flashing the updater itself** (step 1) uses Web Serial, so it works only
