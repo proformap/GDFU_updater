@@ -8,6 +8,8 @@
 
 import { reactive, ref, computed, watch } from "./vue.js";
 import { SmpClient, SURVEY_KIND, foreignAppReason } from "./lib/smp-client.js";
+import { parseNodeKey, keyFingerprint, isUsableFingerprint, nodeIdOf } from "./lib/node-key.js";
+import { KeySession } from "./lib/key-session.js";
 import {
   registerServiceWorker, applyUpdate,
   watchInstall, promptInstall, runningInstalled,
@@ -171,6 +173,10 @@ smp.addEventListener("disconnected", () => {
   stopBatteryPoll();
   dfuStatus.value = idleStatus();
   dfuRate.value = 0;
+  /* The run may go on without us and ask for the key again. The banner then
+   * offers the form after a reconnect, so holding on to it gains nothing. */
+  forgetNodeKey();
+  keyPrompt.value = null;
   /* Stops the poll timer as well as the panel. Without this the interval
    * keeps firing against a dead link forever — harmless per tick, but it is
    * the poll that would otherwise silently keep running for the rest of the
@@ -220,6 +226,12 @@ smp.addEventListener("dfustatus", (e) => {
 
   dfuStatus.value = next;
 
+  if (!next.active) {
+    forgetNodeKey();
+  } else if (keySession && awaitingKey()) {
+    keySession.supply(awaitingKey);
+  }
+  if (keyPrompt.value?.resume && !awaitingKey()) keyPrompt.value = null;
 });
 
 smp.addEventListener("stream", (e) => {
@@ -501,6 +513,7 @@ export async function stopDfu() {
   stopping.value = true;
   try {
     const r = await smp.fsxStopDfu();
+    forgetNodeKey();
     log(r?.stopped ? "stopped — counters and cooldowns cleared"
                    : "nothing was running; status cleared", "ok");
   } catch (e) {
@@ -833,6 +846,118 @@ export async function flashToTarget(fullpath, addr, label) {
     log(`DFU trigger: ${e.message}`, "err");
     return false;
   }
+}
+
+/* ---- a node with a key --------------------------------------------------
+ *
+ * A node with a key says so in its beacon (targetAuth), and the scanner then
+ * comes here instead of to flashToTarget(). The key lives in one KeySession,
+ * from a correct entry until the run ends, is stopped, or the link drops. It
+ * is never logged, and never kept in a ref: a ref is what devtools and a
+ * careless template show.
+ */
+
+/* What the form asks for: { addr, label, fingerprint, path, name }, or with
+ * `resume` instead of a file for a run that is already waiting. */
+export const keyPrompt = ref(null);
+/* Whether a key is held. The key itself is only in `keySession`. */
+export const keyHeld = ref(false);
+/* The run waits and this page has nothing to answer with: it was reloaded, or
+ * the link dropped in between. */
+export const keyMissing = computed(() =>
+  dfuStatus.value.state === DFU_STATE.AWAITING_KEY && !keyHeld.value);
+let keySession = null;
+
+const awaitingKey = () =>
+  connected.value && dfuStatus.value.state === DFU_STATE.AWAITING_KEY;
+
+function forgetNodeKey() {
+  keySession?.forget();
+  keySession = null;
+  keyHeld.value = false;
+}
+
+/* Leaving the page takes the key along, and a broken transfer would then wait
+ * for it with an erased node. */
+const warnBeforeLeaving = (e) => { e.preventDefault(); e.returnValue = ""; };
+watch(keyHeld, (held) => {
+  if (held) window.addEventListener("beforeunload", warnBeforeLeaving);
+  else window.removeEventListener("beforeunload", warnBeforeLeaving);
+});
+
+/* Why this node cannot be updated with a key now, or "". */
+export function keyBlocked(auth) {
+  if (!auth?.fingerprint) {
+    return "This node needs a key, but its beacon was not complete. Refresh and try again.";
+  }
+  if (!isUsableFingerprint(auth.fingerprint)) {
+    return "This node announces no valid key, so it refuses every update by radio.";
+  }
+  return "";
+}
+
+export function openKeyPrompt(fullpath, addr, label, auth) {
+  /* The device scans for the target itself, and one dialog at a time is what
+   * onEscape() counts on. */
+  closeScanner();
+  keyPrompt.value = {
+    addr, label: label || addr, fingerprint: auth.fingerprint,
+    path: fullpath, name: fullpath.split("/").pop(),
+  };
+}
+
+export async function resumeWithKey() {
+  try {
+    const q = await smp.fsxKeyWanted();
+    if (!q) throw new Error("the updater is not waiting for a key right now");
+    const blocked = keyBlocked(q);
+    if (blocked) throw new Error(blocked);
+    keyPrompt.value = {
+      resume: true, addr: q.id, fingerprint: q.fingerprint,
+      label: dfuStatus.value.target || q.id,
+    };
+  } catch (e) {
+    log(`node key: ${e.message}`, "err");
+  }
+}
+
+export function closeKeyPrompt() { keyPrompt.value = null; }
+
+/* Check the key, then start the run or answer the one that waits. Throws with
+ * a sentence for the form, and holds no key then. */
+export async function submitNodeKey(text) {
+  const p = keyPrompt.value;
+  if (!p) return;
+  const key = parseNodeKey(text);
+  const fp = keyFingerprint(key);
+  if (fp !== p.fingerprint) {
+    key.fill(0);
+    throw new Error(`This is not the key of this node. Its fingerprint is ${fp}, ` +
+                    `the node announces ${p.fingerprint}. Nothing was sent.`);
+  }
+
+  forgetNodeKey();
+  keySession = new KeySession({
+    client: smp, pin: p.addr, key, log: (m) => log(`node key: ${m}`, "warn"),
+  });
+  keyHeld.value = true;
+
+  if (p.resume) {
+    keyPrompt.value = null;
+    if (awaitingKey()) keySession.supply(awaitingKey);
+    else forgetNodeKey();
+    return;
+  }
+  try {
+    /* Held before this, because the board can ask before its answer is here. */
+    await smp.fsxTriggerDfu(p.path, p.addr, true);
+  } catch (e) {
+    forgetNodeKey();
+    log(`DFU trigger: ${e.message}`, "err");
+    throw new Error(`The update did not start: ${e.message}.`);
+  }
+  keyPrompt.value = null;
+  log(`DFU triggered with a key: ${p.name} -> ${nodeIdOf(p.addr)}`, "ok");
 }
 
 export async function autoFlash() {

@@ -540,8 +540,8 @@ t("a pinned run bypasses the signal filter",
 t("the flash button is never hidden",
   /<button[^>]*flashBlocked/.test(dialog) && !/<button[^>]*v-if[^>]*flashBlocked/.test(dialog));
 t("it is disabled with a reason instead",
-  /:disabled="!!flashBlocked\(\)"/.test(dialog) &&
-  /:title="flashBlocked\(\)"/.test(dialog));
+  /:disabled="!!flashBlocked\(r\)"/.test(dialog) &&
+  /:title="flashBlocked\(r\)"/.test(dialog));
 for (const [what, re] of [
   ["a run already in progress", /dfuActive\.value\) return "/],
   ["a radio the device does not have", /supported\.value\)/],

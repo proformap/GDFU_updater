@@ -3,9 +3,9 @@ import {
   scannerOpen, scanEntries, scanning, scanError, closeScanner,
   scanKinds, scanAuto, setScanAuto, refreshScan, scanRefreshing,
   entries, path, fileInfo, inspectFile, flashToTarget, dfuActive,
-  deviceTransports,
+  deviceTransports, openKeyPrompt, keyBlocked,
 } from "../store.js";
-import { rssiBand, RSSI_BANDS, SURVEY_KIND, SURVEY_FLAG } from "../lib/smp-client.js";
+import { rssiBand, RSSI_BANDS, SURVEY_KIND, SURVEY_FLAG, targetAuth } from "../lib/smp-client.js";
 import { transportForName, transportsFromMask, TRANSPORT } from "../lib/firmware-image.js";
 import { fmtSize, joinPath } from "../lib/format.js";
 import { onEscape } from "../lib/dialog.js";
@@ -69,6 +69,10 @@ export default {
           /* Computed on the device against ble_firmware_mapping: would
            * auto-flash take this target? The grammar lives there only. */
           match: (e.fl & SURVEY_FLAG.MATCH) !== 0,
+          /* Null for a node without a key, and also for every node when the
+           * updater's firmware is too old to say. A node that does have
+           * one then refuses the plain update, before erasing anything. */
+          auth: targetAuth(e),
         };
       }).sort((a, b) => (b.match - a.match) || (b.rssi - a.rssi)));
 
@@ -86,9 +90,10 @@ export default {
 
     /* Why a row's Flash button is greyed out, for its tooltip — empty when
      * it is not. A disabled control with a reason, never an absent one. */
-    const flashBlocked = () => {
+    const flashBlocked = (row) => {
       if (dfuActive.value) return "A firmware update is already running.";
       if (!supported.value) return "This updater reports no SX1262 radio.";
+      if (row.auth) return keyBlocked(row.auth);
       return "";
     };
 
@@ -103,6 +108,11 @@ export default {
     }
 
     async function pick(row, cand) {
+      if (row.auth) {
+        picking.value = "";
+        openKeyPrompt(cand.full, row.id, row.label, row.auth);
+        return;
+      }
       const ok = await flashToTarget(cand.full, row.id, row.label);
       if (ok) picking.value = "";
     }
@@ -181,6 +191,8 @@ export default {
                 <tr class="scan-row" :class="[r.band, { hit: r.match }]">
                   <td class="scan-name">
                     {{ r.label }}
+                    <span class="scan-badge" v-if="r.auth"
+                          title="Only accepts an update from someone who has its key">KEY</span>
                   </td>
                   <td class="scan-sig-cell" :title="r.bandLabel + ' — best ' + r.best + ' dBm over ' + r.n + ' sightings'">
                     <!-- The flex box is this span and not the <td>. A cell
@@ -202,8 +214,8 @@ export default {
                          it into Cancel would label the way out with the icon
                          for the thing being backed out of. -->
                     <button class="small"
-                            :disabled="!!flashBlocked()"
-                            :title="flashBlocked()"
+                            :disabled="!!flashBlocked(r)"
+                            :title="flashBlocked(r)"
                             @click="togglePick(r.id)">
                       <Icon v-if="picking !== r.id" name="bolt_boost" :size="16"/>
                       {{ picking === r.id ? "Cancel" : "Flash…" }}

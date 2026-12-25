@@ -249,6 +249,7 @@ td.actions button:has(.icon),
 }
 
 .dfu-watch { font-size: 12px; padding: 4px 10px; }
+.dfu-key { font-size: 12px; padding: 4px 10px; white-space: nowrap; }
 
 /* Stop is a destructive-ish action sitting next to a neutral one, so it is
  * tinted rather than left identical to "Log" — but not filled red: it is the
