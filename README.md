@@ -20,8 +20,9 @@ an official MeshCore one.
 
 This repository is in turn a fork of
 [recrof/GDFU_updater](https://github.com/recrof/GDFU_updater), adding
-power-off and a battery reading that works on later Heltec V3 boards. Its
-web client and releases are published from here.
+power-off, a battery reading that works on later Heltec V3 boards, updates
+for [nodes with a key](#nodes-with-a-key), and more patience with a weak
+signal. Its web client and releases are published from here.
 
 ## What it can update
 
@@ -42,7 +43,7 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 | Heltec WiFi LoRa 32 V4 (V4.2 and V4.3) | 12.3 MB (internal flash) | builds; **not tested on hardware** |
 | Heltec Mesh Node T096 | 544 KB (internal flash): one package at a time | boots on hardware (radio, BLE, filesystem, battery); screen, button and GDFU not yet tried. Updated over USB only |
 | Elecrow ThinkNode M1 | 2 MB | verified on hardware (GDFU works); e-paper screen and two-button UI |
-| Heltec WiFi LoRa 32 V3 | 4.3 MB (internal flash) | not tried on a real V3; runs on a WSL3 with an SSD1306 module wired in (screen and one-button UI work) |
+| Heltec WiFi LoRa 32 V3 | 4.3 MB (internal flash) | verified on hardware (GDFU works); screen and one-button UI only tried on a WSL3 with an SSD1306 module wired in |
 | B&Q Consulting Station G2 | 12.3 MB (internal flash) | boots on hardware (radio, BLE, filesystem, screen driver); screen content, button and GDFU not yet tried. **About 1 W at the antenna at the lowest setting** (see below); no battery gauge, no status LED |
 | Elecrow ThinkNode M5 | 2.3 MB (internal flash) | verified on hardware (GDFU works); e-paper screen and two-button UI, as the ThinkNode M1 |
 
@@ -147,6 +148,36 @@ for a failure.
 application, and a GDFU target has the same name afterwards, so auto-flash
 cannot pick a different file for the second step. Flash a bootloader package
 by hand from the file list, then the application.
+
+### Nodes with a key
+
+A node can have a key. It then takes firmware by radio only from someone who
+has this key. **This needs a bootloader with support for node keys, which is
+not released yet.** Nodes without a key are updated as before.
+
+The scanner marks nodes with a key as **KEY**.
+
+1. Press **Scan**, then **Flash…** next to the node, and choose the file.
+2. Enter the key. The form works with password managers: user name = node ID,
+   password = key.
+3. Keep the page open and connected until the update ends. Each new attempt
+   needs the key again, and the page supplies it.
+
+The key stays in the browser. It is not stored and not sent to the updater,
+which only gets keys for one attempt.
+
+**Flash** next to a file and **Auto flash** cannot update such a node. If the
+updater picks one, the node refuses, nothing is erased, and the run ends.
+
+What the key does not do:
+
+- It does not protect against someone who has the node in hand. Firmware over
+  USB does not ask for the key.
+- Jamming can still interrupt an update. The node may then have no
+  application until a later update succeeds.
+- The Bluetooth link to the updater is not encrypted. Someone nearby who
+  records it during an update can disturb or replace that one update. They do
+  not learn the node's key.
 
 ### 4. When something goes wrong
 
@@ -374,8 +405,9 @@ build.sh                  build wrapper
 - **Signing key:** images are signed with MCUboot's public development key,
   so anyone can sign an update these updaters will accept. Replace it before
   giving devices to people who did not build them.
-- **GDFU** has not yet been tried at 433
-  or 915 MHz, with bootloader packages, or at range.
+- **GDFU** has not yet been tried at 433 or 915 MHz, or with bootloader
+  packages. At 864.1 MHz, updates arrived while the scanner showed the target
+  at -74 to -93 dBm. The limit of the range is not known.
 - **The GDFU bootloader's image calibration** looks wrong for 433 and
   868 MHz (to be reported upstream).
 
