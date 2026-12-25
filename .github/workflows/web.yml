@@ -183,6 +183,10 @@ jobs:
         # Compiles updater/src/gdfu_frame.c on the runner.
         run: node web/test/gdfu.test.mjs
 
+      - name: GDFU sealing matches the authenticated-transfer vectors
+        # Compiles updater/src/gdfu_seal.c on the runner.
+        run: node web/test/gdfu-seal.test.mjs
+
       - name: Nordic serial DFU tests
         run: node web/test/nordic-dfu-serial.test.mjs
 

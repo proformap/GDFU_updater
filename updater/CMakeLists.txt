@@ -55,10 +55,12 @@ target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_TFT app PRIVATE src/display_mono_tf
 target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_SCALE app PRIVATE src/display_mono_scale.c)
 
 # Boards with an enabled semtech,sx1262 node (CONFIG_APP_GDFU in Kconfig).
-# gdfu_frame.c carries no Zephyr headers so the host test can compile it.
+# gdfu_frame.c and gdfu_seal.c carry no Zephyr headers so the host tests can
+# compile them.
 if(CONFIG_APP_GDFU)
   target_sources(app PRIVATE
     src/gdfu_frame.c
+    src/gdfu_seal.c
     src/sx1262_gfsk.c
     src/gdfu.c
     src/transport_gdfu.c

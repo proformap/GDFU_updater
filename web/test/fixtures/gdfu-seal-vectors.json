@@ -1,0 +1,56 @@
+{
+  "_source": "\"GDFU authenticated transfer\", proposed revision of recrof's draft, 25 December 2026, section \"Test vectors\". Copied from that document, never from this implementation's output. The master key vectors [P10] are left out: the updater does no HKDF.",
+  "inputs": {
+    "node_key": "000102030405060708090A0B0C0D0E0F",
+    "challenge": "101112131415161718191A1B1C1D1E1F",
+    "nonce": "0102030405060708",
+    "target_id": "01020304",
+    "session_id": "A1A2A3A4A5A6A7A8",
+    "profile": 2
+  },
+  "fingerprint": "106F7ACF",
+  "k_enc": "B39033EE817B4D902430930CA518D7B3",
+  "k_mac": "F5E538254212DD2DCDFC5767DC6BB7E5",
+  "start": {
+    "app_size": 4096,
+    "flags": 0,
+    "payload": "0400000000000000000000000010000000000000010203040506070871F17A9E2B3BC53C"
+  },
+  "data": [
+    {
+      "offset": 0,
+      "plain": "A0A1A2A3A4A5A6A7A8A9AAABACAD",
+      "payload": "1DFBC20F894E6D7617601A7AA452AAD59B53F2B956E0"
+    },
+    {
+      "offset": 22,
+      "plain": "C0C1C2C3C4C5C6C7C8C9CACBCCCDCECFD0D1D2D3",
+      "payload": "0F51D1071BAACC4359AF50CE456B187B611D2BBFD5DC12AACEEB339C"
+    }
+  ],
+  "abort": "0590C1E16656EAB5",
+  "frames": {
+    "beacon": {
+      "board": 5,
+      "caps": 3,
+      "hex": "4744465501010200010203040000000000000000000000000000000000160503101112131415161718191A1B1C1D1E1F106F7ACF6A1F4A95"
+    },
+    "start": {
+      "sequence": 0,
+      "hex": "474446550102020001020304A1A2A3A4A5A6A7A8000000000000000000240400000000000000000000000010000000000000010203040506070871F17A9E2B3BC53C00E0666A"
+    },
+    "data": {
+      "data": 1,
+      "sequence": 3,
+      "more": true,
+      "hex": "474446550104020101020304A1A2A3A4A5A6A7A80000000300000016001C0F51D1071BAACC4359AF50CE456B187B611D2BBFD5DC12AACEEB339CF2B79289"
+    }
+  },
+  "commands": {
+    "new_key": "F0F1F2F3F4F5F6F7F8F9FAFBFCFDFEFF",
+    "lock": "B1407057376C09B8",
+    "sealed": "5D1DF618A0670DD83CA3AAB8AA86BC26",
+    "proof": "039D57DACBAB5CCB",
+    "new_fingerprint": "F9434AB4"
+  }
+}
