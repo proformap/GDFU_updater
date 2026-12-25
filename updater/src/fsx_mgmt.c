@@ -39,6 +39,9 @@
 #include "survey.h"
 #include "battery.h"
 #include "gdfu.h"
+#include "gdfu_frame.h"
+#include "gdfu_keys.h"
+#include "gdfu_seal.h"
 #include "power_off.h"
 
 
@@ -59,13 +62,20 @@ LOG_MODULE_REGISTER(fsx_mgmt, LOG_LEVEL_INF);
 /* Entries per SCAN response.
  *
  * Bounded by CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE (1024), not by the survey
- * table: a row costs roughly 60 bytes encoded — a 26-character address
- * string, a name up to BLE_SCANNER_NAME_MAX, four small integers and their
- * keys — so a dozen is the most that reliably fits with the envelope. The
- * client paginates with `off` exactly as it does for `list`, and gets the
- * whole table across two round trips.
+ * table: a GDFU row costs up to about 80 bytes encoded, so a dozen is the most
+ * that fits with the envelope. A row with a challenge costs 30 more, and then
+ * fewer fit: fsx_scan() ends the page before the first row that would not, and
+ * says `truncated`. The client paginates with `off` exactly as it does for
+ * `list`, and gets the whole table across two round trips.
  */
 #define FSX_SCAN_MAX_ENTRIES  12
+/* The most a SCAN row takes besides the text of `id` and `name`, what a
+ * challenge and fingerprint add, and what follows the last row. Held to the
+ * encoding by scanner.test.mjs. Too small, and a full page fails as a whole
+ * with EMSGSIZE. */
+#define FSX_SCAN_ROW_BYTES    43
+#define FSX_SCAN_AUTH_BYTES   30
+#define FSX_SCAN_TAIL_BYTES   13
 
 /* Copy a zcbor tstr into `dst` (null-terminated). Returns false on
  * empty/too-long input.
@@ -457,10 +467,12 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 
 	struct zcbor_string path_str = { 0 };
 	struct zcbor_string addr_str = { 0 };
+	bool with_key = false;
 	size_t decoded;
 	struct zcbor_map_decode_key_val dec[] = {
 		ZCBOR_MAP_DECODE_KEY_DECODER("path", zcbor_tstr_decode, &path_str),
 		ZCBOR_MAP_DECODE_KEY_DECODER("addr", zcbor_tstr_decode, &addr_str),
+		ZCBOR_MAP_DECODE_KEY_DECODER("key",  zcbor_bool_decode, &with_key),
 	};
 	if (zcbor_map_decode_bulk(zsd, dec, ARRAY_SIZE(dec), &decoded) != 0) {
 		return MGMT_ERR_EINVAL;
@@ -486,8 +498,9 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 	 * (already busy, bad path) surface through the standard fs-error
 	 * `rc` field so the client can display them.
 	 */
-	int rc = dfu_runner_start(path, addr);
-	LOG_INF("TRIGGER_DFU path='%s' addr='%s' -> rc=%d", path, addr, rc);
+	int rc = dfu_runner_start(path, addr, with_key);
+	LOG_INF("TRIGGER_DFU path='%s' addr='%s'%s -> rc=%d", path, addr,
+		with_key ? " with a key" : "", rc);
 	if (rc < 0) {
 		smp_add_cmd_err(zse, FSX_MGMT_GROUP_ID, (uint16_t)-rc);
 	}
@@ -515,12 +528,103 @@ static int fsx_stop_dfu(struct smp_streamer *ctxt)
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
 
+/* ---------- session_key ---------- */
+
+/* Overwrite a value inside the request. mcumgr keeps the buffer for the next
+ * one and does not clear it. */
+static void scrub(const struct zcbor_string *s)
+{
+	volatile uint8_t *p = (volatile uint8_t *)s->value;
+
+	for (size_t i = 0; i < s->len; i++) {
+		p[i] = 0;
+	}
+}
+
+static int fsx_session_key_read(struct smp_streamer *ctxt)
+{
+	zcbor_state_t *zse = ctxt->writer->zs;
+	struct gdfu_key_request q;
+	const bool wanted = gdfu_keys_wanted(&q);
+	bool ok = zcbor_tstr_put_lit(zse, "wanted") && zcbor_bool_put(zse, wanted);
+
+	if (ok && wanted) {
+		char id[FSX_ADDR_MAX + 1];
+
+		gdfu_pin_format(id, sizeof(id), q.target_id);
+		ok = zcbor_tstr_put_lit(zse, "id")
+		  && zcbor_tstr_encode_ptr(zse, id, strlen(id))
+		  && zcbor_tstr_put_lit(zse, "chal")
+		  && zcbor_bstr_encode_ptr(zse, (const char *)q.challenge,
+					   sizeof(q.challenge))
+		  && zcbor_tstr_put_lit(zse, "fp")
+		  && zcbor_bstr_encode_ptr(zse, (const char *)q.fingerprint,
+					   sizeof(q.fingerprint));
+	}
+	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
+static int fsx_session_key_write(struct smp_streamer *ctxt)
+{
+	zcbor_state_t *zse = ctxt->writer->zs;
+	zcbor_state_t *zsd = ctxt->reader->zs;
+
+	struct zcbor_string id = { 0 }, chal = { 0 }, nonce = { 0 };
+	struct zcbor_string enc = { 0 }, mac = { 0 };
+	struct gdfu_session_keys k;
+	char pin[FSX_ADDR_MAX + 1];
+	size_t decoded;
+	struct zcbor_map_decode_key_val dec[] = {
+		ZCBOR_MAP_DECODE_KEY_DECODER("id",    zcbor_tstr_decode, &id),
+		ZCBOR_MAP_DECODE_KEY_DECODER("chal",  zcbor_bstr_decode, &chal),
+		ZCBOR_MAP_DECODE_KEY_DECODER("nonce", zcbor_bstr_decode, &nonce),
+		ZCBOR_MAP_DECODE_KEY_DECODER("enc",   zcbor_bstr_decode, &enc),
+		ZCBOR_MAP_DECODE_KEY_DECODER("mac",   zcbor_bstr_decode, &mac),
+	};
+	bool ok = zcbor_map_decode_bulk(zsd, dec, ARRAY_SIZE(dec), &decoded) == 0
+	       && copy_path(pin, sizeof(pin), &id)
+	       && gdfu_pin_parse(pin, &k.target_id) == 0
+	       && chal.len == sizeof(k.challenge)
+	       && nonce.len == sizeof(k.nonce)
+	       && enc.len == sizeof(k.seal.enc)
+	       && mac.len == sizeof(k.seal.mac);
+	int rc = -EINVAL;
+
+	if (ok) {
+		memcpy(k.challenge, chal.value, sizeof(k.challenge));
+		memcpy(k.nonce, nonce.value, sizeof(k.nonce));
+		memcpy(k.seal.enc, enc.value, sizeof(k.seal.enc));
+		memcpy(k.seal.mac, mac.value, sizeof(k.seal.mac));
+		rc = gdfu_keys_offer(&k);
+		gdfu_seal_wipe(&k.seal);
+	}
+	/* Also after a refusal: half a request can hold a whole key. */
+	scrub(&enc);
+	scrub(&mac);
+	LOG_INF("SESSION_KEY -> rc=%d", rc);
+	if (!ok) {
+		return MGMT_ERR_EINVAL;
+	}
+	ok = zcbor_tstr_put_lit(zse, "taken") && zcbor_bool_put(zse, rc == 0);
+	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
 /* When an SMP client last asked SCAN to run (`on:true`), or 0 if its last
  * word was `on:false`. POWER_OFF reads it: see power_off_busy_scan(). Only
  * the mcumgr thread writes it and only the mcumgr thread reads it. */
 static int64_t s_smp_scan_at;
 
 /* ---------- registration ---------- */
+
+/* Is there room for this row and the end of the answer? */
+static bool scan_row_fits(const zcbor_state_t *zse, const struct survey_row *e)
+{
+	size_t need = FSX_SCAN_ROW_BYTES + strlen(e->id) + strlen(e->name) +
+		      (e->auth.complete ? FSX_SCAN_AUTH_BYTES : 0) +
+		      FSX_SCAN_TAIL_BYTES;
+
+	return (size_t)(zse->payload_end - zse->payload) >= need;
+}
 
 /* SCAN — see fsx_mgmt.h for the contract. */
 static int fsx_scan(struct smp_streamer *ctxt)
@@ -586,13 +690,18 @@ static int fsx_scan(struct smp_streamer *ctxt)
 	       && zcbor_tstr_put_lit(zse, "entries")
 	       && zcbor_list_start_encode(zse, FSX_SCAN_MAX_ENTRIES);
 
-	for (size_t i = 0; ok && i < n; i++) {
-		const struct survey_row *e = &page[i];
+	size_t sent = 0;
 
+	for (; ok && sent < n; sent++) {
+		const struct survey_row *e = &page[sent];
+
+		if (!scan_row_fits(zse, e)) {
+			break;
+		}
 		/* `id` is the target's pin as the firmware renders it (8 hex
 		 * digits for GDFU), so a client hands it back to TRIGGER_DFU
 		 * unchanged. */
-		ok = zcbor_map_start_encode(zse, 7)
+		ok = zcbor_map_start_encode(zse, 9)
 		  && zcbor_tstr_put_lit(zse, "id")
 		  && zcbor_tstr_encode_ptr(zse, e->id, strlen(e->id))
 		  && zcbor_tstr_put_lit(zse, "name")
@@ -606,14 +715,22 @@ static int fsx_scan(struct smp_streamer *ctxt)
 		  && zcbor_tstr_put_lit(zse, "ch")
 		  && zcbor_uint32_put(zse, e->channel)
 		  && zcbor_tstr_put_lit(zse, "fl")
-		  && zcbor_uint32_put(zse, e->flags)
-		  && zcbor_map_end_encode(zse, 7);
+		  && zcbor_uint32_put(zse, e->flags);
+		if (ok && e->auth.complete) {
+			ok = zcbor_tstr_put_lit(zse, "chal")
+			  && zcbor_bstr_encode_ptr(zse, (const char *)e->auth.challenge,
+						   sizeof(e->auth.challenge))
+			  && zcbor_tstr_put_lit(zse, "fp")
+			  && zcbor_bstr_encode_ptr(zse, (const char *)e->auth.fingerprint,
+						   sizeof(e->auth.fingerprint));
+		}
+		ok = ok && zcbor_map_end_encode(zse, 9);
 	}
 
 	ok = ok
 	  && zcbor_list_end_encode(zse, FSX_SCAN_MAX_ENTRIES)
 	  && zcbor_tstr_put_lit(zse, "truncated")
-	  && zcbor_bool_put(zse, (off + n) < total);
+	  && zcbor_bool_put(zse, (off + sent) < total);
 
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
@@ -682,6 +799,7 @@ static const struct mgmt_handler fsx_handlers[] = {
 	[FSX_MGMT_ID_SUBMIT_PIN]  = { .mh_read = NULL,            .mh_write = NULL            },
 	[FSX_MGMT_ID_BATTERY]     = { .mh_read = fsx_battery,     .mh_write = NULL            },
 	[FSX_MGMT_ID_POWER_OFF]   = { .mh_read = NULL,            .mh_write = fsx_power_off   },
+	[FSX_MGMT_ID_SESSION_KEY] = { .mh_read = fsx_session_key_read, .mh_write = fsx_session_key_write },
 };
 
 static struct mgmt_group fsx_group = {

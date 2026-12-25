@@ -24,8 +24,9 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join } from "node:path";
-import { RSSI_BANDS, rssiBand, SURVEY_KIND, SURVEY_FLAG }
+import { RSSI_BANDS, rssiBand, SURVEY_KIND, SURVEY_FLAG, SmpClient, targetAuth }
   from "../js/lib/smp-client.js";
+import { encode } from "../js/lib/cbor.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -112,7 +113,7 @@ const emitted = new Set(
   [...handler.matchAll(/zcbor_tstr_put_lit\(zse,\s*"([a-z_]+)"\)/g)].map((m) => m[1]));
 
 for (const k of ["kind", "kinds", "scanning", "total", "entries", "truncated",
-                 "id", "name", "rssi", "best", "n", "ch", "fl"]) {
+                 "id", "name", "rssi", "best", "n", "ch", "fl", "chal", "fp"]) {
   t(`fsx_scan emits "${k}"`, emitted.has(k), [...emitted].join(","));
 }
 t("fsx_scan no longer emits the pre-WiFi key names",
@@ -144,7 +145,8 @@ t("the client sends the id back verbatim",
 t("the flag bits agree",
   /SURVEY_F_DFU\s+BIT\(0\)/.test(survH) && SURVEY_FLAG.DFU === 1 &&
   /SURVEY_F_SECURE\s+BIT\(1\)/.test(survH) && SURVEY_FLAG.SECURE === 2 &&
-  /SURVEY_F_MATCH\s+BIT\(2\)/.test(survH) && SURVEY_FLAG.MATCH === 4);
+  /SURVEY_F_MATCH\s+BIT\(2\)/.test(survH) && SURVEY_FLAG.MATCH === 4 &&
+  /SURVEY_F_AUTH\s+BIT\(3\)/.test(survH) && SURVEY_FLAG.AUTH === 8);
 
 /* "Would auto-flash have gone for this?" is answered on the device, where
  * the mapping grammar lives. A client copy would be a drift pair. */
@@ -448,6 +450,64 @@ t("the client asks for exactly the cap", asked === cap, `client=${asked} firmwar
 t("the client follows `truncated` rather than assuming one page",
   /fsxScanAll/.test(client) && /truncated/.test(client));
 
+/* The firmware ends a page before the first row that would not fit, by these
+ * three numbers. One too small and a full page fails as a whole. Measured
+ * here on the largest row there can be; the firmware's encoder writes
+ * containers with an open end, one byte more than ours. */
+{
+  const num = (n) => Number(new RegExp(`#define\\s+${n}\\s+(\\d+)`).exec(fsxC)?.[1]);
+  const plain = { id: "", name: "", rssi: -128, best: -128, n: 65535, ch: 255, fl: 255 };
+  const auth = { chal: new Uint8Array(16), fp: new Uint8Array(4) };
+  const size = (o) => encode(o).length + 1;
+  /* A text of 24..255 bytes has one more length byte than an empty one. */
+  t("FSX_SCAN_ROW_BYTES covers the largest row", num("FSX_SCAN_ROW_BYTES") >= size(plain) + 2,
+    `${num("FSX_SCAN_ROW_BYTES")} for ${size(plain) + 2}`);
+  t("FSX_SCAN_AUTH_BYTES covers challenge and fingerprint",
+    num("FSX_SCAN_AUTH_BYTES") >= size({ ...plain, ...auth }) - size(plain),
+    `${num("FSX_SCAN_AUTH_BYTES")}`);
+  t("FSX_SCAN_TAIL_BYTES covers the end of the answer",
+    num("FSX_SCAN_TAIL_BYTES") >= size({ truncated: false }), `${num("FSX_SCAN_TAIL_BYTES")}`);
+  t("`truncated` counts the rows sent, not the rows read",
+    /zcbor_bool_put\(zse, \(off \+ sent\) < total\)/.test(handler));
+}
+
+/* So a page can be shorter than `count`. Driven through the real client. */
+{
+  const table = Array.from({ length: 16 }, (_, i) => ({ id: `gdfu:${i}` }));
+  const c = Object.create(SmpClient.prototype);
+  const offs = [];
+  c.request = async (_op, _grp, _id, { off }) => {
+    offs.push(off);
+    const page = table.slice(off, off + 7);
+    return { total: 16, entries: page, truncated: off + page.length < 16 };
+  };
+  const r = await c.fsxScanAll(true, SURVEY_KIND.GDFU);
+  t("the client collects short pages without a gap or a repeat",
+    r.entries.map((e) => e.id).join() === table.map((e) => e.id).join() &&
+    offs.join() === "0,7,14", offs.join());
+}
+
+/* --- a target's node key -------------------------------------------------- */
+{
+  const chal = Uint8Array.from({ length: 16 }, (_, i) => 0x10 + i);
+  const fp = Uint8Array.of(0x10, 0x6f, 0x7a, 0x0f);
+  const a = targetAuth({ fl: 1 | 8, chal, fp });
+  t("a target with a key gives its challenge and fingerprint",
+    a?.fingerprint === "106F7A0F" && a.challenge.join() === chal.join(), JSON.stringify(a));
+  chal[0] = 0;
+  t("...as a copy, not a view into the receive buffer", a.challenge[0] === 0x10);
+  t("one without a key gives null, also with stray fields",
+    targetAuth({ fl: 1 }) === null && targetAuth({ fl: 1, chal, fp }) === null &&
+    targetAuth(undefined) === null);
+  t("a key without a usable challenge says so",
+    [{}, { chal }, { chal: chal.subarray(1), fp }, { chal, fp: "106F7A0F" }].every((x) => {
+      const r = targetAuth({ fl: 9, ...x });
+      return r && r.challenge === null && r.fingerprint === null;
+    }));
+  t("every beacon replaces the challenge, so the scan shows the latest",
+    /b->auth\s*=\s*\*auth;/.test(gdfuC) && /r->auth\s*=\s*tmp\[i\]\.auth;/.test(survC));
+}
+
 /* --- the survey cannot outlive the client ------------------------------- */
 
 /* Both halves matter and they fail differently: without the firmware timeout
@@ -480,8 +540,8 @@ t("a pinned run bypasses the signal filter",
 t("the flash button is never hidden",
   /<button[^>]*flashBlocked/.test(dialog) && !/<button[^>]*v-if[^>]*flashBlocked/.test(dialog));
 t("it is disabled with a reason instead",
-  /:disabled="!!flashBlocked\(\)"/.test(dialog) &&
-  /:title="flashBlocked\(\)"/.test(dialog));
+  /:disabled="!!flashBlocked\(r\)"/.test(dialog) &&
+  /:title="flashBlocked\(r\)"/.test(dialog));
 for (const [what, re] of [
   ["a run already in progress", /dfuActive\.value\) return "/],
   ["a radio the device does not have", /supported\.value\)/],

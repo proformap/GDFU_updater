@@ -1,5 +1,5 @@
 import { ref, computed, watch } from "../vue.js";
-import { dfuStatus, dfuRate, openLogView, stopDfu, stopping } from "../store.js";
+import { dfuStatus, dfuRate, openLogView, stopDfu, stopping, keyMissing, resumeWithKey } from "../store.js";
 import { STATE } from "../lib/dfu-status.js";
 import Icon from "./Icon.js";
 
@@ -108,6 +108,7 @@ export default {
     return {
       status: s, show, determinate, barPercent, tone, detail, subject,
       dismissed, openLog, logLabel, logTitle, STATE, stopDfu, stopping,
+      keyMissing, resumeWithKey,
     };
   },
   template: /* html */ `
@@ -117,6 +118,7 @@ export default {
         <span class="dfu-state">{{ status.stateLabel }}</span>
         <span class="dfu-subject" v-if="subject">{{ subject }}</span>
         <span class="grow"></span>
+        <button v-if="keyMissing" class="dfu-key primary" @click="resumeWithKey">Enter key…</button>
         <button class="icon-btn dfu-watch" @click="openLog"
                 :title="logTitle" aria-label="Open the device log">
           <Icon name="description"/><span class="label">{{ logLabel }}</span>

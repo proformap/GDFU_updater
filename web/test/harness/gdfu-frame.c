@@ -10,6 +10,7 @@
  *   start <mode> <sd> <bl> <app>       -> 16 payload bytes, hex
  *   chunk <remaining>                  -> gdfu_data_chunk_len()
  *   startto <image bytes>              -> gdfu_start_ack_timeout_ms()
+ *   beacon <hex payload|->             -> board needed complete challenge fingerprint
  *   board <id>                         -> gdfu_board_name() or "-"
  *   name <board> <target>              -> gdfu_target_name()
  *   pin <string>                       -> rc target
@@ -94,6 +95,20 @@ int main(void)
 		} else if (!strcmp(cmd, "startto")) {
 			printf("%" PRIu32 "\n", gdfu_start_ack_timeout_ms(
 				(uint32_t)strtoul(strtok(NULL, " "), NULL, 0)));
+		} else if (!strcmp(cmd, "beacon")) {
+			struct gdfu_frame f;
+			struct gdfu_beacon_auth a;
+			memset(&f, 0xEE, sizeof(f));   /* stale bytes past the payload */
+			memset(&a, 0xEE, sizeof(a));
+			const char *p = strtok(NULL, " ");
+			int n = (p && strcmp(p, "-")) ? unhex(p, f.payload, sizeof(f.payload)) : 0;
+			f.length = (uint16_t)(n < 0 ? 0 : n);
+			uint8_t board = gdfu_beacon_parse(&f, &a);
+			printf("%u %d %d ", board, a.needed, a.complete);
+			puthex(a.challenge, sizeof(a.challenge));
+			printf(" ");
+			puthex(a.fingerprint, sizeof(a.fingerprint));
+			printf("\n");
 		} else if (!strcmp(cmd, "board")) {
 			const char *b = gdfu_board_name(
 				(uint8_t)strtoul(strtok(NULL, " "), NULL, 0));
@@ -128,7 +143,7 @@ int main(void)
 			C(GDFU_NACK_PROFILE); C(GDFU_NACK_SESSION); C(GDFU_NACK_MALFORMED);
 			C(GDFU_NACK_SEQUENCE); C(GDFU_NACK_IMAGE_META);
 			C(GDFU_NACK_IMAGE_CRC); C(GDFU_NACK_FLASH); C(GDFU_NACK_RADIO);
-			C(GDFU_NACK_BUSY);
+			C(GDFU_NACK_BUSY); C(GDFU_NACK_AUTH); C(GDFU_CAP_AUTH);
 			C(GDFU_DECODE_OK); C(-GDFU_DECODE_CRC); C(-GDFU_DECODE_MAGIC);
 			C(-GDFU_DECODE_VERSION); C(-GDFU_DECODE_FLAGS);
 			C(-GDFU_DECODE_LENGTH); C(-GDFU_DECODE_SHORT);

@@ -15,12 +15,14 @@ import ConfigDialog from "./components/ConfigDialog.js";
 import FlashDialog  from "./components/FlashDialog.js";
 import LogViewer    from "./components/LogViewer.js";
 import ScannerDialog from "./components/ScannerDialog.js";
+import KeyDialog    from "./components/KeyDialog.js";
 
 export default {
   name: "App",
   components: {
     AppHeader, ProgressBar, FileToolbar, DfuStatus, FileListing,
     LogPane, DropOverlay, ConfigDialog, FlashDialog, LogViewer, ScannerDialog,
+    KeyDialog,
   },
   setup() {
     onMounted(() => {
@@ -60,6 +62,7 @@ export default {
          scanning after the panel had gone. (No backticks in this file: the
          template is a JS template literal and one would close it.) -->
     <ScannerDialog />
+    <KeyDialog />
     <!-- No "open" prop, for the same reason ScannerDialog has none: the
          device owns this state. The target is displaying digits for a pairing
          it is holding open, so what decides whether to ask is the status on

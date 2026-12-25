@@ -129,9 +129,14 @@ export function describeSmpError(group, cmd, body) {
   return `${detail} [group ${group}, cmd ${cmd}]`;
 }
 export const OS_ID  = { ECHO: 0, RESET: 5, INFO: 7 };
+/* MGMT_ERR_ENOTSUP: the device has no such command. */
+const MGMT_ERR_ENOTSUP = 8;
+/* Zephyr's errno, as the firmware's `err` maps carry it. */
+const ERRNO_EBUSY = 16;
 export const FSX_ID = {
   LIST: 0, MKDIR: 1, RMDIR: 2, MOVE: 3, STATVFS: 4, TRIGGER_DFU: 5, STOP_DFU: 6,
   INSPECT: 7, CAPS: 8, SCAN: 9, SUBMIT_PIN: 10, BATTERY: 11, POWER_OFF: 12,
+  SESSION_KEY: 13,
 };
 
 /* enum battery_source in updater/src/battery.h. Bare ints on the wire, so a
@@ -163,7 +168,24 @@ export const SURVEY_KIND = { GDFU: 3 };
 /* SURVEY_F_* in the same header. One bitfield rather than two optional keys,
  * because the two radios have different interesting properties and a client
  * renders one extra column per tab. */
-export const SURVEY_FLAG = { DFU: 1, SECURE: 2, MATCH: 4 };
+export const SURVEY_FLAG = { DFU: 1, SECURE: 2, MATCH: 4, AUTH: 8 };
+
+/* What a SCAN row says about the target's node key: null when it needs none,
+ * else `{ challenge, fingerprint }` — 16 bytes, and 8 hex digits as the
+ * password entry and INFO_UF2.TXT write them. Both are null when the beacon
+ * did not carry them; an update is then not possible.
+ *
+ * Null is also the answer for updater firmware from before this field, so it
+ * does not prove that a target has no key. */
+export function targetAuth(row) {
+  if (!((row?.fl ?? 0) & SURVEY_FLAG.AUTH)) return null;
+  const { chal, fp } = row;
+  if (chal?.length !== 16 || fp?.length !== 4) return { challenge: null, fingerprint: null };
+  return {
+    challenge: Uint8Array.from(chal),
+    fingerprint: Array.from(fp, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase(),
+  };
+}
 
 /* Which band an RSSI falls in. Anything that is not a number reads as the
  * weakest band rather than throwing: a row with no sighting yet must still
@@ -583,15 +605,63 @@ export class SmpClient extends EventTarget {
   /* Start a run. `addr` is optional and switches to manual mode: reach that
    * exact target (a GDFU target ID, as fsxScan() returned it) instead of
    * taking whatever passes the mapping and `min_rssi`. Pass it back verbatim:
-   * the string format is the firmware's own. */
-  fsxTriggerDfu(path, addr = "") {
+   * the string format is the firmware's own.
+   *
+   * `withKey` promises session keys for every try (fsxKeyWanted(), then
+   * fsxOfferKeys()), and the run sends nothing unsealed. Firmware from before
+   * SESSION_KEY would ignore the flag and send the update unsealed, so it is
+   * asked first and refused here.
+   *
+   * Rejects when the run did not start. The device says so in `err`, which
+   * request() does not look at. */
+  async fsxTriggerDfu(path, addr = "", withKey = false) {
     const req = { path };
     if (addr) req.addr = addr;
-    return this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.TRIGGER_DFU, req);
+    if (withKey) {
+      try {
+        await this.fsxKeyWanted();
+      } catch (e) {
+        if (e.rc !== MGMT_ERR_ENOTSUP) throw e;
+        throw new Error("this updater's firmware cannot use a key yet — update it first");
+      }
+      req.key = true;
+    }
+    const r = await this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.TRIGGER_DFU, req);
+    if (r?.err) {
+      throw new Error(r.err.rc === ERRNO_EBUSY
+        ? "the updater is busy with another run"
+        : `the updater did not start (error ${r.err.rc})`);
+    }
+    return r;
+  }
+  /* Is a run waiting for session keys? Resolves to null, or to
+   * `{ id, challenge, fingerprint }` with the last two as targetAuth() has
+   * them. The status record's STATE.AWAITING_KEY is the cue to ask. */
+  async fsxKeyWanted() {
+    const r = await this.request(MGMT_OP.READ_REQ, GRP.FSX, FSX_ID.SESSION_KEY, {});
+    if (!r?.wanted) return null;
+    return { id: r.id, ...targetAuth({ fl: SURVEY_FLAG.AUTH, chal: r.chal, fp: r.fp }) };
+  }
+  /* Hand over the session keys for one try: `id` and `challenge` from
+   * fsxKeyWanted(), a `nonce` of 8 new random bytes, and `enc` and `mac`
+   * derived from the node key and those. **Never the node key itself**: this
+   * link is not encrypted.
+   *
+   * Resolves to false when the challenge has passed or no run is waiting: ask
+   * fsxKeyWanted() again and derive new ones. */
+  async fsxOfferKeys({ id, challenge, nonce, enc, mac }) {
+    for (const [name, b, n] of [["challenge", challenge, 16], ["nonce", nonce, 8],
+                                ["enc", enc, 16], ["mac", mac, 16]]) {
+      if (!(b instanceof Uint8Array) || b.length !== n) throw new Error(`${name} must be ${n} bytes`);
+    }
+    const r = await this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.SESSION_KEY,
+                                 { id, chal: challenge, nonce, enc, mac });
+    return r?.taken === true;
   }
   /* Survey the air. Resolves to
    * `{ kind, kinds, scanning, total, truncated,
-   *    entries: [{ id, name, rssi, best, n, ch, fl }] }`.
+   *    entries: [{ id, name, rssi, best, n, ch, fl, chal?, fp? }] }`.
+   * `chal` and `fp` belong to a target with a node key: see targetAuth().
    *
    * `kind` selects the radio (SURVEY_KIND). `kinds` comes back as the bitmask
    * of radios this build has (GDFU only where the SX1262 answered at boot),
