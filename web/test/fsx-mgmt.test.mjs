@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join } from "node:path";
-import { FSX_ID, GRP, APP_ID, PARENT_APP_ID, foreignAppReason }
+import { FSX_ID, GRP, MGMT_OP, SmpClient, APP_ID, PARENT_APP_ID, foreignAppReason }
   from "../js/lib/smp-client.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -372,6 +372,79 @@ t("the refusal names the parent and where to go",
   answer = () => ({ delay_ms: 750 });
   await storeMod.powerOff();
   t("no wake key: RESET only", /wake it with RESET$/.test(lastLog()), lastLog());
+}
+
+/* --- SESSION_KEY (13), and a run started with a key -----------------------
+ *
+ * The one place where a mistake sends firmware unsealed or a key too many
+ * over an open link, so what goes out is checked field by field. */
+{
+  const c = new SmpClient();
+  const sent = [];
+  let answer = () => ({});
+  c.request = async (op, group, cmd, body) => { sent.push({ op, group, cmd, body }); return answer(cmd); };
+  const fails = async (p) => { try { await p; return null; } catch (e) { return e.message; } };
+  const { READ_REQ, WRITE_REQ } = MGMT_OP;
+  const chal = Uint8Array.from({ length: 16 }, (_, i) => i);
+  const fp = Uint8Array.of(0x10, 0x6f, 0x7a, 0xcf);
+
+  await c.fsxTriggerDfu("/lfs1/a.zip", "gdfu:01020304");
+  t("without a key: one request, and it does not mention one",
+    sent.length === 1 && !("key" in sent[0].body), JSON.stringify(sent));
+
+  sent.length = 0;
+  answer = (cmd) => (cmd === FSX_ID.SESSION_KEY ? { wanted: false } : {});
+  await c.fsxTriggerDfu("/lfs1/a.zip", "gdfu:01020304", true);
+  t("with a key: asks for the command first, then starts with key:true",
+    sent.length === 2 && sent[0].cmd === FSX_ID.SESSION_KEY && sent[0].op === READ_REQ &&
+    sent[1].cmd === FSX_ID.TRIGGER_DFU && sent[1].body.key === true, JSON.stringify(sent));
+
+  sent.length = 0;
+  answer = (cmd) => {
+    if (cmd !== FSX_ID.SESSION_KEY) return {};
+    const e = new Error("not supported"); e.rc = 8; throw e;
+  };
+  const old = await fails(c.fsxTriggerDfu("/lfs1/a.zip", "gdfu:01020304", true));
+  t("firmware without the command starts nothing",
+    /update it first/.test(old) && !sent.some((s) => s.cmd === FSX_ID.TRIGGER_DFU), old);
+
+  answer = (cmd) => (cmd === FSX_ID.TRIGGER_DFU ? { err: { group: 64, rc: 16 } } : { wanted: false });
+  t("a busy updater is not reported as started",
+    /busy/.test(await fails(c.fsxTriggerDfu("/lfs1/a.zip", "gdfu:01020304", true))) &&
+    /busy/.test(await fails(c.fsxTriggerDfu("/lfs1/a.zip"))));
+
+  answer = () => ({ wanted: true, id: "gdfu:01020304", chal, fp });
+  const w = await c.fsxKeyWanted();
+  t("fsxKeyWanted() names the node, its challenge and its fingerprint",
+    w.id === "gdfu:01020304" && w.challenge.join() === chal.join() && w.fingerprint === "106F7ACF",
+    JSON.stringify(w));
+  answer = () => ({ wanted: false });
+  t("...and is null when no run waits", await c.fsxKeyWanted() === null);
+
+  sent.length = 0;
+  answer = () => ({ taken: true });
+  const keys = { nonce: new Uint8Array(8), enc: new Uint8Array(16), mac: new Uint8Array(16) };
+  const ok = await c.fsxOfferKeys({ ...w, ...keys, nodeKey: "secret" });
+  t("fsxOfferKeys() sends these five fields and nothing else",
+    ok === true && sent[0].op === WRITE_REQ &&
+    Object.keys(sent[0].body).sort().join() === "chal,enc,id,mac,nonce", JSON.stringify(sent));
+  answer = () => ({ taken: false });
+  t("keys that came too late are not reported as taken", await c.fsxOfferKeys({ ...w, ...keys }) === false);
+  sent.length = 0;
+  t("a key of the wrong length is not sent",
+    /enc must be 16 bytes/.test(await fails(c.fsxOfferKeys({ ...w, ...keys, enc: new Uint8Array(32) }))) &&
+    sent.length === 0);
+
+  const fn = (name) => new RegExp(`static int ${name}\\([\\s\\S]*?\\n}`).exec(source)?.[0] ?? "";
+  const write = fn("fsx_session_key_write");
+  t("the firmware wipes its copy and the request, also after a refusal",
+    /gdfu_seal_wipe\(&k\.seal\);/.test(write) &&
+    write.indexOf("scrub(&enc);") > 0 && write.indexOf("scrub(&mac);") > 0 &&
+    write.indexOf("return") > write.indexOf("scrub(&mac);"));
+  t("...and logs the outcome only",
+    (write.match(/LOG_\w+\([^;]*;/g) ?? []).join() === 'LOG_INF("SESSION_KEY -> rc=%d", rc);');
+  t("TRIGGER_DFU passes the flag on",
+    /dfu_runner_start\(path, addr, with_key\)/.test(fn("fsx_trigger_dfu")));
 }
 
 console.log(bad === 0 ? "\nall fsx-mgmt tests passed" : `\n${bad} FAILED`);

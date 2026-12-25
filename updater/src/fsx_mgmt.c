@@ -39,6 +39,9 @@
 #include "survey.h"
 #include "battery.h"
 #include "gdfu.h"
+#include "gdfu_frame.h"
+#include "gdfu_keys.h"
+#include "gdfu_seal.h"
 #include "power_off.h"
 
 
@@ -464,10 +467,12 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 
 	struct zcbor_string path_str = { 0 };
 	struct zcbor_string addr_str = { 0 };
+	bool with_key = false;
 	size_t decoded;
 	struct zcbor_map_decode_key_val dec[] = {
 		ZCBOR_MAP_DECODE_KEY_DECODER("path", zcbor_tstr_decode, &path_str),
 		ZCBOR_MAP_DECODE_KEY_DECODER("addr", zcbor_tstr_decode, &addr_str),
+		ZCBOR_MAP_DECODE_KEY_DECODER("key",  zcbor_bool_decode, &with_key),
 	};
 	if (zcbor_map_decode_bulk(zsd, dec, ARRAY_SIZE(dec), &decoded) != 0) {
 		return MGMT_ERR_EINVAL;
@@ -493,8 +498,9 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 	 * (already busy, bad path) surface through the standard fs-error
 	 * `rc` field so the client can display them.
 	 */
-	int rc = dfu_runner_start(path, addr, false);
-	LOG_INF("TRIGGER_DFU path='%s' addr='%s' -> rc=%d", path, addr, rc);
+	int rc = dfu_runner_start(path, addr, with_key);
+	LOG_INF("TRIGGER_DFU path='%s' addr='%s'%s -> rc=%d", path, addr,
+		with_key ? " with a key" : "", rc);
 	if (rc < 0) {
 		smp_add_cmd_err(zse, FSX_MGMT_GROUP_ID, (uint16_t)-rc);
 	}
@@ -519,6 +525,87 @@ static int fsx_stop_dfu(struct smp_streamer *ctxt)
 	 * currently none, because stopping cannot fail. */
 	LOG_INF("STOP_DFU -> rc=%d", rc);
 	bool ok = zcbor_tstr_put_lit(zse, "stopped") && zcbor_bool_put(zse, rc == 0);
+	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
+/* ---------- session_key ---------- */
+
+/* Overwrite a value inside the request. mcumgr keeps the buffer for the next
+ * one and does not clear it. */
+static void scrub(const struct zcbor_string *s)
+{
+	volatile uint8_t *p = (volatile uint8_t *)s->value;
+
+	for (size_t i = 0; i < s->len; i++) {
+		p[i] = 0;
+	}
+}
+
+static int fsx_session_key_read(struct smp_streamer *ctxt)
+{
+	zcbor_state_t *zse = ctxt->writer->zs;
+	struct gdfu_key_request q;
+	const bool wanted = gdfu_keys_wanted(&q);
+	bool ok = zcbor_tstr_put_lit(zse, "wanted") && zcbor_bool_put(zse, wanted);
+
+	if (ok && wanted) {
+		char id[FSX_ADDR_MAX + 1];
+
+		gdfu_pin_format(id, sizeof(id), q.target_id);
+		ok = zcbor_tstr_put_lit(zse, "id")
+		  && zcbor_tstr_encode_ptr(zse, id, strlen(id))
+		  && zcbor_tstr_put_lit(zse, "chal")
+		  && zcbor_bstr_encode_ptr(zse, (const char *)q.challenge,
+					   sizeof(q.challenge))
+		  && zcbor_tstr_put_lit(zse, "fp")
+		  && zcbor_bstr_encode_ptr(zse, (const char *)q.fingerprint,
+					   sizeof(q.fingerprint));
+	}
+	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
+}
+
+static int fsx_session_key_write(struct smp_streamer *ctxt)
+{
+	zcbor_state_t *zse = ctxt->writer->zs;
+	zcbor_state_t *zsd = ctxt->reader->zs;
+
+	struct zcbor_string id = { 0 }, chal = { 0 }, nonce = { 0 };
+	struct zcbor_string enc = { 0 }, mac = { 0 };
+	struct gdfu_session_keys k;
+	char pin[FSX_ADDR_MAX + 1];
+	size_t decoded;
+	struct zcbor_map_decode_key_val dec[] = {
+		ZCBOR_MAP_DECODE_KEY_DECODER("id",    zcbor_tstr_decode, &id),
+		ZCBOR_MAP_DECODE_KEY_DECODER("chal",  zcbor_bstr_decode, &chal),
+		ZCBOR_MAP_DECODE_KEY_DECODER("nonce", zcbor_bstr_decode, &nonce),
+		ZCBOR_MAP_DECODE_KEY_DECODER("enc",   zcbor_bstr_decode, &enc),
+		ZCBOR_MAP_DECODE_KEY_DECODER("mac",   zcbor_bstr_decode, &mac),
+	};
+	bool ok = zcbor_map_decode_bulk(zsd, dec, ARRAY_SIZE(dec), &decoded) == 0
+	       && copy_path(pin, sizeof(pin), &id)
+	       && gdfu_pin_parse(pin, &k.target_id) == 0
+	       && chal.len == sizeof(k.challenge)
+	       && nonce.len == sizeof(k.nonce)
+	       && enc.len == sizeof(k.seal.enc)
+	       && mac.len == sizeof(k.seal.mac);
+	int rc = -EINVAL;
+
+	if (ok) {
+		memcpy(k.challenge, chal.value, sizeof(k.challenge));
+		memcpy(k.nonce, nonce.value, sizeof(k.nonce));
+		memcpy(k.seal.enc, enc.value, sizeof(k.seal.enc));
+		memcpy(k.seal.mac, mac.value, sizeof(k.seal.mac));
+		rc = gdfu_keys_offer(&k);
+		gdfu_seal_wipe(&k.seal);
+	}
+	/* Also after a refusal: half a request can hold a whole key. */
+	scrub(&enc);
+	scrub(&mac);
+	LOG_INF("SESSION_KEY -> rc=%d", rc);
+	if (!ok) {
+		return MGMT_ERR_EINVAL;
+	}
+	ok = zcbor_tstr_put_lit(zse, "taken") && zcbor_bool_put(zse, rc == 0);
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
 
@@ -712,6 +799,7 @@ static const struct mgmt_handler fsx_handlers[] = {
 	[FSX_MGMT_ID_SUBMIT_PIN]  = { .mh_read = NULL,            .mh_write = NULL            },
 	[FSX_MGMT_ID_BATTERY]     = { .mh_read = fsx_battery,     .mh_write = NULL            },
 	[FSX_MGMT_ID_POWER_OFF]   = { .mh_read = NULL,            .mh_write = fsx_power_off   },
+	[FSX_MGMT_ID_SESSION_KEY] = { .mh_read = fsx_session_key_read, .mh_write = fsx_session_key_write },
 };
 
 static struct mgmt_group fsx_group = {

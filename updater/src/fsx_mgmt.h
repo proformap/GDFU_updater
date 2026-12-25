@@ -63,7 +63,7 @@ enum fsx_mgmt_cmd {
 	FSX_MGMT_ID_RMDIR       = 2,
 	FSX_MGMT_ID_MOVE        = 3,
 	FSX_MGMT_ID_STATVFS     = 4,
-	/* WRITE { path:tstr, addr:tstr? } — start a DFU of the `.zip` at
+	/* WRITE { path:tstr, addr:tstr?, key:bool? } — start a DFU of the `.zip` at
 	 * `path`. Returns at once; the run happens on the dfu_runner thread and
 	 * reports through the DFU status service.
 	 *
@@ -74,6 +74,12 @@ enum fsx_mgmt_cmd {
 	 * SCAN row, passed back verbatim (a GDFU target ID). `min_rssi` does
 	 * not apply to a pinned run — the operator chose this one, and a weak
 	 * target is usually why they went looking.
+	 *
+	 * `key:true` says that the client holds the target's node key and will
+	 * answer every request for session keys (SESSION_KEY below). The run
+	 * then sends nothing unsealed. Needs `addr`; `err` EINVAL without it.
+	 * **Firmware from before SESSION_KEY ignores `key` and would start an
+	 * unsealed run**, so a client reads SESSION_KEY first.
 	 */
 	FSX_MGMT_ID_TRIGGER_DFU = 5,
 
@@ -251,6 +257,38 @@ enum fsx_mgmt_cmd {
 	 * can show as "this firmware cannot power off".
 	 */
 	FSX_MGMT_ID_POWER_OFF   = 12,
+
+	/* SESSION_KEY: the keys for one try of a sealed update. 13 is this
+	 * project's choice, like 12.
+	 *
+	 * **The node key itself never comes here.** This link has neither
+	 * pairing nor encryption. The client derives K_enc and K_mac from the
+	 * node key, the target's challenge and a random nonce, and sends only
+	 * those. Whoever overhears them can disturb or replace that one try.
+	 *
+	 * READ {} — does the run need keys now, and for what?
+	 *
+	 *   rsp: { "wanted":bool, "id":tstr?, "chal":bstr?, "fp":bstr? }
+	 *
+	 * The three others come only with `wanted:true` and are the SCAN row's:
+	 * `chal` is the challenge to derive from, `fp` the fingerprint to check
+	 * the node key against first. DFU_STATUS_AWAITING_KEY in the status
+	 * record is the cue to ask. The target draws a new challenge every two
+	 * minutes and after every broken session, so read right before writing.
+	 *
+	 * WRITE { "id":tstr, "chal":bstr16, "nonce":bstr8, "enc":bstr16,
+	 *         "mac":bstr16 }
+	 *
+	 *   rsp: { "taken":bool }
+	 *
+	 * `id` and `chal` as read; `nonce` random and new for every write.
+	 * `taken:false` is not an error: no run is waiting, or the challenge has
+	 * passed. Read again. A missing field or a wrong length is EINVAL.
+	 *
+	 * The keys stay in RAM, are used for one try and wiped. Every retry
+	 * asks again.
+	 */
+	FSX_MGMT_ID_SESSION_KEY = 13,
 };
 
 /* Directory entry type constants used in `list` response. */
