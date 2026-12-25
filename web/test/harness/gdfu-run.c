@@ -37,6 +37,7 @@ static struct {
 	int cut_ms;
 	int cut_data_only;  /* other frames still pass */
 	int cut_times;
+	int deaf_ms;        /* the node hears nothing this long, from the first START on */
 	int loss;           /* random loss, percent of all frames */
 	int seed;
 	int stop_at;        /* the operator stops at this DATA frame; 0 = START */
@@ -55,7 +56,7 @@ static int s_plain, s_busy, s_nack16;
 static struct gdfu_beacon s_row;
 static bool s_row_valid, s_armed, s_session, s_cancel, s_answered;
 static struct gdfu_frame s_sent, s_answer;
-static int64_t s_cut_until;
+static int64_t s_cut_until, s_deaf_until;
 
 static bool lost(int type)
 {
@@ -173,7 +174,8 @@ int gdfu_send(const struct gdfu_frame *f)
 		if (s_data == o.stop_at) dfu_runner_stop();
 	}
 	advance(s_now + 9, NULL);   /* air time */
-	if (!lost(f->type)) {
+	if (o.deaf_ms && !s_deaf_until) s_deaf_until = s_now + o.deaf_ms;
+	if (!lost(f->type) && s_now >= s_deaf_until) {
 		/* At START: it arrives, its answer does not. */
 		if (f->type == GDFU_PKT_START && o.cut_at == 0 && o.cut_times-- > 0)
 			s_cut_until = s_now + o.cut_ms;
@@ -280,6 +282,7 @@ int main(int argc, char **argv)
 		{ "with_key", &o.with_key }, { "node_key", &o.node_key }, { "wrong", &o.wrong },
 		{ "client", &o.client }, { "think", &o.think }, { "size", &o.size }, { "dat", &o.dat },
 		{ "scan", &o.scan }, { "cut_at", &o.cut_at }, { "cut_ms", &o.cut_ms },
+		{ "deaf_ms", &o.deaf_ms },
 		{ "cut_data_only", &o.cut_data_only }, { "cut_times", &o.cut_times },
 		{ "loss", &o.loss }, { "seed", &o.seed }, { "stop_at", &o.stop_at },
 		{ "stop_wait", &o.stop_wait }, { "flash_fail", &o.flash_fail }, { "forge", &o.forge },

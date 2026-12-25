@@ -104,20 +104,36 @@ check("keys for the challenge before the current one still work", "think=130000"
 check("older ones are turned away and asked for again", "think=250000",
   { ...done, stale: 1, nack16: 0 });
 
-check("a broken transfer: new keys, then it arrives whole", "cut_at=20 cut_ms=15000",
+/* Near the edge of its range a node can hear nothing for a while. */
+check("deaf for 10 s in mid-transfer: carries on, same session", "cut_at=20 cut_ms=10000",
+  { ...done, attempts: 1, offers: 1, erases: 1 });
+check("...for 24 s too, just short of the node's idle clock", "cut_at=20 cut_ms=24000",
+  { ...done, attempts: 1, erases: 1 });
+check("...and without a key", "with_key=0 node_key=0 cut_at=20 cut_ms=24000",
+  { ...done, attempts: 1, erases: 1 });
+check("START unheard for 50 s: answered soon after, one try", "deaf_ms=50000",
+  { ...done, attempts: 1, erases: 1, ms: (v) => v < 60000 });
+check("...and one heard only at the end still gets its answer", "deaf_ms=59500 size=600000",
+  { ...done, attempts: 1, erases: 1 });
+check("no node for good: the try ends after 75 s", "deaf_ms=80000",
+  { ...done, attempts: 2, offers: 2, erases: 1, ms: (v) => v > 80000 && v < 100000 });
+
+check("a broken transfer: new keys, then it arrives whole", "cut_at=20 cut_ms=40000",
   { ...done, attempts: 2, offers: 2, erases: 2, nack16: 0 });
 check("...also when only DATA is lost: the sealed ABORT frees the node",
-  "cut_at=20 cut_ms=15000 cut_data_only=1", { ...done, offers: 2, nack16: 0, busy: 0 });
+  "cut_at=20 cut_ms=26000 cut_data_only=1", { ...done, offers: 2, nack16: 0, busy: 0 });
 check("...also with a scan_timeout shorter than the node's silence",
-  "cut_at=20 cut_ms=15000 scan=6", { ...done, attempts: 2 });
-check("...twice in a row", "cut_at=20 cut_ms=15000 cut_times=2",
+  "cut_at=20 cut_ms=40000 scan=6", { ...done, attempts: 2 });
+check("...twice in a row", "cut_at=20 cut_ms=40000 cut_times=2",
   { ...done, attempts: 3, offers: 3 });
 check("the node breaks off by itself: its old beacon is not used again", "flash_fail=5",
   { ...done, attempts: 2, offers: 2, nack16: 0 });
-check("START's answer lost until the session is over: one refusal is not a wrong key",
-  "cut_at=0 cut_ms=25000", { ...done, nack16: 1, offers: 2 });
+check("START's answer lost for a while: a repeat gets it, nothing is erased twice",
+  "cut_at=0 cut_ms=25000", { ...done, nack16: 0, offers: 1, erases: 1 });
+check("...until the session is over: one refusal is not a wrong key",
+  "cut_at=0 cut_ms=35000", { ...done, nack16: 1, offers: 2 });
 check("the client leaves after the first keys: stops, and says why",
-  "cut_at=20 cut_ms=15000 client=1", { result: RESULT.KEY_TIMEOUT, offers: 1, booted: 0 });
+  "cut_at=20 cut_ms=40000 client=1", { result: RESULT.KEY_TIMEOUT, offers: 1, booted: 0 });
 
 check("Stop during a transfer: the node is free at once", "stop_at=20",
   { stopped: 1, result: -1, free: (v) => v >= 0 && v <= 5000 });
@@ -136,7 +152,7 @@ check("Stop while waiting for keys", "stop_wait=1", { stopped: 1, starts: 0 });
 
 /* The log of a run must not hold what the client sent. */
 {
-  const { log } = run("cut_at=20 cut_ms=15000");
+  const { log } = run("cut_at=20 cut_ms=40000");
   t("the log says that it waits for keys, and prints none",
     /waiting for session keys/.test(log) && !/[0-9a-f]{16}/i.test(log));
   t("no log call sees a key", ["gdfu_keys.c", "transport_gdfu.c"].every((f) =>

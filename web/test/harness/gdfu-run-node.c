@@ -20,6 +20,8 @@ static bool has_key, open_;
 static int erases, activated;
 static uint8_t challenge[2][16];
 static int64_t next_beacon, challenge_at, seen;
+static int64_t erased_at;            /* 0 = not erasing; deaf until then */
+static struct gdfu_frame start;      /* answered when the erase is done */
 static uint64_t sid;
 static uint32_t confirmed, last_seq, last_off, flashed, declared;
 static bool has_last;
@@ -76,11 +78,18 @@ static void answer(const struct gdfu_frame *to, uint8_t type, uint32_t offset)
 
 int64_t node_next(void)
 {
+	if (erased_at) return erased_at;
 	return activated ? INT64_MAX : open_ ? seen + GDFU_SESSION_TIMEOUT_MS : next_beacon;
 }
 
 void node_tick(void)
 {
+	if (erased_at) {
+		erased_at = 0;
+		seen = sim_uptime();
+		answer(&start, GDFU_PKT_ACK, 0);
+		return;
+	}
 	if (open_) {
 		advertise();
 		return;
@@ -134,6 +143,7 @@ void node_rx(const uint8_t *raw, size_t len)
 	struct gdfu_frame f;
 
 	if (gdfu_frame_decode(raw, len, &f) != GDFU_DECODE_OK || f.target_id != ID) return;
+	if (erased_at) return;
 	if (activated) {   /* its first answer was lost */
 		if (f.type == GDFU_PKT_FINISH && f.session_id == sid)
 			answer(&f, GDFU_PKT_ACK, confirmed);
@@ -155,8 +165,8 @@ void node_rx(const uint8_t *raw, size_t len)
 		confirmed = flashed = 0;
 		has_last = false;
 		erases++;
-		seen = sim_uptime();
-		answer(&f, GDFU_PKT_ACK, 0);
+		start = f;
+		erased_at = sim_uptime() + 100 + (declared + 4095) / 4096 * 85;
 		return;
 	}
 	if (!open_ || f.session_id != sid) {

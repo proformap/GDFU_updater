@@ -258,10 +258,31 @@ struct session {
  * A short wait puts resends inside the target's window, at most one of every
  * four near its edge. An ACK comes back in ~20 ms (the target's flash was
  * erased at START, so a DATA write is a few ms), so 450 ms costs nothing in
- * correctness — a resend that overtakes a slow ACK is a duplicate, re-ACKed.
- * The try count keeps the total patience the contract's 5 x 2 s gave. */
+ * correctness — a resend that overtakes a slow ACK is a duplicate, re-ACKed. */
 #define DATA_RESEND_MS   450u
-#define DATA_TRIES       ((GDFU_DATA_ACK_TIMEOUT_MS * GDFU_MAX_RETRIES) / DATA_RESEND_MS + 1u)
+
+/* How long one frame of an open session is tried — and why it is NOT the
+ * contract's 5 x 2 s.
+ *
+ * Near the edge of its range a target can miss every frame for a while and
+ * then hear again. On hardware (2026-12-25, Heltec V3 -> SenseCAP Solar P1,
+ * beacons at -85 to -94 dBm) such stretches lasted from 1.4 s to more than
+ * 10 s, and one ended a transfer whose session the target still held open.
+ * Giving up costs the application on the target and a start from byte zero,
+ * so this stays just below the target's idle clock: time for our ABORT before
+ * the target ends the session by itself. */
+#define SESSION_PATIENCE_MS 25000u
+#define SESSION_TRIES(ms)   (SESSION_PATIENCE_MS / (ms))
+BUILD_ASSERT(SESSION_PATIENCE_MS + GDFU_DATA_ACK_TIMEOUT_MS < GDFU_SESSION_TIMEOUT_MS);
+
+/* SET_TX_POWER and FINISH: answered at once, or after a CRC check. */
+#define CONTROL_RESEND_MS   1000u
+
+/* START is answered only after the erase, but that is no reason to be silent
+ * until then: one START per answer window (15 s) is five chances in 75 s, and
+ * in the same test 14 of 17 went unheard. A target that is erasing does not
+ * hear a repeat, and one that is done re-ACKs it without erasing again. */
+#define START_RESEND_MS     1000u
 
 /* The least time between an answer and our next new frame. After ACKing a
  * new DATA frame the target writes it to flash and only then re-arms its
@@ -315,6 +336,39 @@ static int exchange(struct session *s, uint32_t timeout_ms, unsigned tries)
 		}
 	}
 	return rc;
+}
+
+/* The same for START. Repeats go out for as long as the contract's first four
+ * windows; after the last one a whole window is left for the erase, so that a
+ * target which hears only that one still gets to answer. */
+static int exchange_start(struct session *s, uint32_t answer_ms)
+{
+	const int64_t begin = k_uptime_get();
+	const int64_t last_at = begin + (int64_t)answer_ms * (GDFU_MAX_RETRIES - 1u);
+	bool warned = false;
+
+	for (unsigned sent = 1;; sent++) {
+		const bool last = k_uptime_get() >= last_at;
+		int rc = gdfu_exchange(&s->f, last ? answer_ms : START_RESEND_MS,
+				       &s->reply);
+		const int64_t now = k_uptime_get();
+
+		if (rc == 0) {
+			s->answered_at = now;
+			LOG_INF("START answered after %u ms, sent %u time%s",
+				(unsigned)(now - begin), sent, sent == 1 ? "" : "s");
+			return s->reply.type == GDFU_PKT_ACK ? 0 : (int)s->reply.offset;
+		}
+		if (rc != -ETIMEDOUT || last) {
+			return rc;
+		}
+		/* Before that the target may just be erasing. */
+		if (!warned && now - begin >= answer_ms) {
+			LOG_WRN("no answer to START in %u ms — still sending it",
+				answer_ms);
+			warned = true;
+		}
+	}
 }
 
 static void frame_init(struct session *s, const struct dfu_target *t,
@@ -510,7 +564,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	int64_t busy_until = k_uptime_get() + GDFU_SESSION_TIMEOUT_MS + 5000;
 
 	for (;;) {
-		rc = exchange(&s, start_ms, GDFU_MAX_RETRIES);
+		rc = exchange_start(&s, start_ms);
 		/* Sealed: the challenge is void once that session ends, so
 		 * waiting with this START is no use. */
 		if (rc != GDFU_NACK_BUSY || k_uptime_get() > busy_until || s.sealed) {
@@ -553,7 +607,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	frame_init(&s, t, cfg, GDFU_PKT_SET_TX_POWER);
 	s.f.payload[0] = (uint8_t)cfg->gdfu_tx_power;
 	s.f.length = 1;
-	rc = exchange(&s, GDFU_CONTROL_TIMEOUT_MS, GDFU_MAX_RETRIES);
+	rc = exchange(&s, CONTROL_RESEND_MS, SESSION_TRIES(CONTROL_RESEND_MS));
 	if (rc != 0) {
 		LOG_ERR("SET_TX_POWER %d dBm: %s", cfg->gdfu_tx_power,
 			rc > 0 ? nack_str(rc) : "no answer");
@@ -575,7 +629,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	 * frame's offset comes from. */
 	uint32_t offset = s.f.length;
 
-	rc = exchange(&s, DATA_RESEND_MS, DATA_TRIES);
+	rc = exchange(&s, DATA_RESEND_MS, SESSION_TRIES(DATA_RESEND_MS));
 	if (rc != 0 || s.reply.offset != offset) {
 		LOG_ERR("init packet: %s", rc > 0 ? nack_str(rc) :
 			rc < 0 ? "no answer" : "target confirmed the wrong offset");
@@ -609,7 +663,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 		s.f.offset = offset;
 		seal_data(&s);
 
-		rc = exchange(&s, DATA_RESEND_MS, DATA_TRIES);
+		rc = exchange(&s, DATA_RESEND_MS, SESSION_TRIES(DATA_RESEND_MS));
 		if (rc != 0) {
 			LOG_ERR("image @%u: %s", sent, rc > 0 ? nack_str(rc) :
 				rc == -ECANCELED ? "stopped" : "no answer after "
@@ -643,7 +697,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	/* ---- FINISH */
 	dfu_status_set_state(DFU_STATUS_VALIDATING);
 	frame_init(&s, t, cfg, GDFU_PKT_FINISH);
-	rc = exchange(&s, GDFU_FINISH_ACK_TIMEOUT_MS, GDFU_MAX_RETRIES);
+	rc = exchange(&s, CONTROL_RESEND_MS, SESSION_TRIES(CONTROL_RESEND_MS));
 	if (rc == 0) {
 		LOG_INF("FINISH acknowledged — %s is booting the new image", t->name);
 		started = false;   /* nothing to abort: the target has rebooted */
