@@ -32,6 +32,9 @@ enum dfu_result {
 	DFU_FS_ERROR,              /* could not read the local package */
 	DFU_TARGET_REJECTED,       /* the target refused the image itself (CRC) */
 	DFU_KEY_REQUIRED,          /* the target only takes updates sealed with its key */
+	DFU_KEY_REFUSED,           /* it refused an update that was sealed */
+	DFU_KEY_TIMEOUT,           /* nobody supplied keys for this try */
+	DFU_KEY_NOT_SET,           /* a key was to be used, but the target asks for none */
 };
 
 #define DFU_TARGET_NAME_MAX 64
@@ -51,6 +54,7 @@ struct dfu_target {
 		uint32_t target_id;
 		uint8_t  board_id;
 		int8_t   rssi;
+		bool     needs_key;
 	} gdfu;
 };
 
@@ -58,6 +62,9 @@ struct dfu_target {
 struct dfu_payload {
 	/* Absolute path on the filesystem, for logging. */
 	const char *path;
+	/* The client holds this target's key and supplies session keys for
+	 * every try. The payload must then never go out unsealed. */
+	bool with_key;
 	struct firmware_bundle zip;
 };
 

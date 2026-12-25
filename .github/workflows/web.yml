@@ -187,6 +187,12 @@ jobs:
         # Compiles updater/src/gdfu_seal.c on the runner.
         run: node web/test/gdfu-seal.test.mjs
 
+      # A whole update to a target with a key, on a simulated clock: new
+      # session keys for every try, broken links, a wrong key, a client that
+      # goes away. Compiles the real runner and transport.
+      - name: GDFU sealed update tests
+        run: node web/test/gdfu-sealed-run.test.mjs
+
       - name: Nordic serial DFU tests
         run: node web/test/nordic-dfu-serial.test.mjs
 

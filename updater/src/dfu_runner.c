@@ -99,6 +99,7 @@ static char             s_path[DFU_PATH_MAX + 1];
  * Empty means the usual search. */
 #define DFU_PIN_MAX 40
 static char             s_pin[DFU_PIN_MAX + 1];
+static bool             s_with_key;
 
 static int find_loop(struct dfu_target *out, const struct app_config *cfg,
 		     const struct dfu_transport *const *usable, size_t n,
@@ -256,7 +257,7 @@ static void run_thread(void *a, void *b, void *c)
 	 * the last attempt failed. */
 	enum dfu_status_result status_result = DFU_STATUS_RESULT_RETRIES_EXHAUSTED;
 
-	struct dfu_payload payload;
+	struct dfu_payload payload = { .with_key = s_with_key };
 	char path_held[DFU_PATH_MAX + 1];
 	char err[96];
 	int  rc;
@@ -300,6 +301,7 @@ static void run_thread(void *a, void *b, void *c)
 	}
 
 	uint8_t attempt = 0;
+	bool key_refused = false;   /* by the attempt before this one */
 	while (attempt < cfg->retries) {
 		/* Re-read on every attempt so a config uploaded mid-run (or a
 		 * lowered `retries`) takes effect. cfg stays valid: it points at
@@ -401,6 +403,12 @@ static void run_thread(void *a, void *b, void *c)
 			}
 		}
 
+		/* One refusal can mean that the challenge ran out on the way, so
+		 * new keys get a second chance. Two in a row is the wrong key. */
+		const bool refused_again = (r == DFU_KEY_REFUSED && key_refused);
+
+		key_refused = (r == DFU_KEY_REFUSED);
+
 		switch (r) {
 		case DFU_OK:
 			if (auto_mode && !chained_from_bl &&
@@ -423,10 +431,18 @@ static void run_thread(void *a, void *b, void *c)
 			led_set_state(LED_STATE_DONE_OK);
 			dfu_status_finish(DFU_STATUS_RESULT_OK);
 			goto done;
+		case DFU_KEY_REFUSED:
+			if (!refused_again) {
+				goto retry_soon;
+			}
+			__fallthrough;
 		case DFU_KEY_REQUIRED:
-			/* The same START gets the same answer, so no retry. */
-			LOG_ERR("DFU runner: '%s' needs a key — not trying again",
-				target.name);
+		case DFU_KEY_TIMEOUT:
+		case DFU_KEY_NOT_SET:
+			/* Another try would end the same way. The transport has
+			 * logged which of them it is. */
+			LOG_ERR("DFU runner: '%s': key problem %d — not trying "
+				"again", target.name, (int)r);
 			if (chained_from_bl) {
 				LOG_ERR("%s was delivered before, so it has no "
 					"application now", chain_bl);
@@ -435,6 +451,7 @@ static void run_thread(void *a, void *b, void *c)
 			goto fail;
 		case DFU_CONNECT_FAILED:
 		case DFU_TARGET_REJECTED:
+		retry_soon:
 			/* The target is awake and in its bootloader; send again
 			 * after the short cooldown. */
 			LOG_WRN("DFU runner: attempt %u/%u result=%d — retrying",
@@ -484,8 +501,12 @@ done:
 	k_mutex_unlock(&s_lock);
 }
 
-int dfu_runner_start(const char *zip_path, const char *pin)
+int dfu_runner_start(const char *zip_path, const char *pin, bool with_key)
 {
+	if (with_key && (pin == NULL || pin[0] == '\0')) {
+		return -EINVAL;
+	}
+
 	static bool inited;
 	if (!inited) {
 		k_mutex_init(&s_lock);
@@ -503,6 +524,7 @@ int dfu_runner_start(const char *zip_path, const char *pin)
 	}
 	snprintf(s_path, sizeof(s_path), "%s", zip_path ? zip_path : "");
 	snprintf(s_pin,  sizeof(s_pin),  "%s", pin ? pin : "");
+	s_with_key = with_key;
 	s_busy = true;
 
 	/* The radio is the run's from here. survey_start() refuses while busy;

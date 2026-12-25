@@ -61,6 +61,7 @@ if(CONFIG_APP_GDFU)
   target_sources(app PRIVATE
     src/gdfu_frame.c
     src/gdfu_seal.c
+    src/gdfu_keys.c
     src/sx1262_gfsk.c
     src/gdfu.c
     src/transport_gdfu.c

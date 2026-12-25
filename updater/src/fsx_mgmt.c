@@ -493,7 +493,7 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 	 * (already busy, bad path) surface through the standard fs-error
 	 * `rc` field so the client can display them.
 	 */
-	int rc = dfu_runner_start(path, addr);
+	int rc = dfu_runner_start(path, addr, false);
 	LOG_INF("TRIGGER_DFU path='%s' addr='%s' -> rc=%d", path, addr, rc);
 	if (rc < 0) {
 		smp_add_cmd_err(zse, FSX_MGMT_GROUP_ID, (uint16_t)-rc);

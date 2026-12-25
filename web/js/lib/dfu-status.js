@@ -37,6 +37,7 @@ export const STATE = {
      between DISCONNECTING and DONE despite the number. */
   VERIFYING: 11,
   AWAITING_PIN: 12,
+  AWAITING_KEY: 13,
 };
 
 /* enum dfu_status_result */
@@ -60,6 +61,9 @@ export const RESULT = {
   UNREACHABLE_TARGET: 16,
   NO_APP_RULE: 17,
   KEY_REQUIRED: 18,
+  KEY_REFUSED: 19,
+  KEY_TIMEOUT: 20,
+  KEY_NOT_SET: 21,
 };
 
 /* Present tense, and phrased as what the device is doing rather than as the
@@ -81,6 +85,7 @@ export const STATE_LABEL = {
    * state that stops until somebody does it — and the target is showing
    * the answer only while this lasts. */
   [STATE.AWAITING_PIN]: "Waiting for the PIN shown on the target",
+  [STATE.AWAITING_KEY]: "Waiting for this node's key",
 };
 
 /* Each of these is a real dead end someone has to act on, so they name the
@@ -122,6 +127,13 @@ export const RESULT_LABEL = {
     "boot: flash its application by hand from the file list",
   [RESULT.KEY_REQUIRED]: "this node needs a key — it only accepts an update " +
     "sealed with its key, and refused this one before erasing anything",
+  [RESULT.KEY_REFUSED]: "the node refused the key — check that it is this " +
+    "node's key",
+  /* No "nothing was erased" here: this can end a retry. */
+  [RESULT.KEY_TIMEOUT]: "the updater got no key in time — keep this page " +
+    "open and connected, and start the update again",
+  [RESULT.KEY_NOT_SET]: "you gave a key, but this node does not ask for one, " +
+    "so nothing was sent — scan again, or update it without a key",
 };
 
 /* Results the operator can answer by supplying a PIN. Named rather than

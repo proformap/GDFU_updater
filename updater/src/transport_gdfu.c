@@ -30,6 +30,14 @@
  * in its bootloader with nothing to boot — still beaconing, so the next
  * attempt finds it and starts again from byte zero. Unlike a BLE target it
  * also gives up on its own after 30 s without valid traffic.
+ *
+ * ---- A target with a key --------------------------------------------------
+ *
+ * It accepts only START, DATA and ABORT sealed with session keys
+ * (gdfu_seal.h). The client derives those from the node key and from the
+ * challenge in the target's beacon, so each try waits for them (gdfu_keys.h)
+ * before START. Every ended session voids its challenge: the target draws a
+ * new one, its old beacon is forgotten here, and the next try asks again.
  */
 
 #include <zephyr/kernel.h>
@@ -46,11 +54,24 @@
 #include "firmware_zip.h"
 #include "gdfu.h"
 #include "gdfu_frame.h"
+#include "gdfu_keys.h"
+#include "gdfu_seal.h"
 
 LOG_MODULE_REGISTER(transport_gdfu, LOG_LEVEL_INF);
 
 /* How often find() looks at the table the listener keeps. */
 #define POLL_MS 100
+
+/* How long a try waits for the client's session keys. Long enough for a phone
+ * to reconnect; the target keeps beaconing meanwhile. */
+#define KEY_WAIT_MS (5 * 60 * 1000)
+
+/* The shortest search for a target whose sealed session broke. If our ABORT
+ * was lost it stays silent for up to 35 s: 30 for its idle clock, 5 for the
+ * next beacon. Without this a short scan_timeout would end the run with no
+ * application on the target. */
+#define SEALED_REFIND_MS 45000u
+static uint32_t s_sealed_broke;   /* target ID, 0 = none */
 
 static bool gdfu_available(const struct app_config *cfg)
 {
@@ -148,6 +169,10 @@ static int gdfu_find(struct dfu_target *out, const struct app_config *cfg,
 	}
 
 	const bool forever = (timeout_ms == 0);
+
+	if (pinned && pin_id == s_sealed_broke) {
+		timeout_ms = MAX(timeout_ms, SEALED_REFIND_MS);
+	}
 	int64_t until = k_uptime_get() + timeout_ms;
 
 	for (;;) {
@@ -185,6 +210,7 @@ static int gdfu_find(struct dfu_target *out, const struct app_config *cfg,
 			out->gdfu.target_id = best->target_id;
 			out->gdfu.board_id  = best->board_id;
 			out->gdfu.rssi      = best->rssi;
+			out->gdfu.needs_key = best->auth.needed;
 			gdfu_target_name(out->name, sizeof(out->name),
 					 best->board_id, best->target_id);
 			gdfu_pin_format(out->pin, sizeof(out->pin), best->target_id);
@@ -211,6 +237,8 @@ struct session {
 	struct gdfu_frame reply;
 	uint32_t seq;
 	int64_t answered_at;   /* uptime of the last answer; 0 = none yet */
+	bool sealed;
+	struct gdfu_session_keys keys;   /* only while `sealed` */
 };
 
 /* How long a DATA frame waits for its ACK before it is sent again — and why
@@ -319,6 +347,19 @@ static const char *nack_str(int code)
 	}
 }
 
+/* Seal the DATA payload in place, for a target with a key. Once per frame: a
+ * resend repeats the sealed bytes. */
+static void seal_data(struct session *s)
+{
+	if (s->sealed) {
+		int n = gdfu_seal_data(&s->keys.seal, s->f.offset, s->f.payload,
+				       s->f.length, s->f.payload, sizeof(s->f.payload));
+
+		__ASSERT_NO_MSG(n > 0);
+		s->f.length = (uint16_t)n;
+	}
+}
+
 /* Best effort, once: put the target back to beaconing now rather than after
  * its 30 s session timeout — which would otherwise turn our own next attempt
  * into a NACK 14 (busy). */
@@ -326,8 +367,52 @@ static void send_abort(struct session *s, const struct dfu_target *t,
 		       const struct app_config *cfg)
 {
 	frame_init(s, t, cfg, GDFU_PKT_ABORT);
+	if (s->sealed) {
+		gdfu_seal_abort(&s->keys.seal, s->f.payload);
+		s->f.length = GDFU_SEAL_TAG_LEN;
+	}
 	gdfu_cancel_clear();   /* a stop is exactly when this should go out */
 	(void)gdfu_exchange(&s->f, GDFU_DATA_ACK_TIMEOUT_MS, &s->reply);
+}
+
+/* Wait for session keys for the target's current challenge. The listener is
+ * still running here, so a challenge the target draws meanwhile is passed on. */
+static enum dfu_result wait_for_keys(const struct dfu_target *t,
+				     struct gdfu_session_keys *out)
+{
+	const int64_t until = k_uptime_get() + KEY_WAIT_MS;
+	enum dfu_result r = DFU_KEY_TIMEOUT;
+
+	dfu_status_set_state(DFU_STATUS_AWAITING_KEY);
+	LOG_INF("%s needs a key — waiting for session keys", t->name);
+	while (k_uptime_get() < until) {
+		struct gdfu_beacon b;
+
+		if (gdfu_cancelled()) {
+			r = DFU_DISCONNECTED_EARLY;
+			break;
+		}
+		for (size_t i = 0; gdfu_table_get(&b, 1, i, NULL) == 1; i++) {
+			if (b.target_id == t->gdfu.target_id && b.auth.complete) {
+				struct gdfu_key_request q = { .target_id = b.target_id };
+
+				memcpy(q.challenge, b.auth.challenge, sizeof(q.challenge));
+				memcpy(q.fingerprint, b.auth.fingerprint,
+				       sizeof(q.fingerprint));
+				gdfu_keys_ask(&q);
+				break;
+			}
+		}
+		if (gdfu_keys_take(out)) {
+			return DFU_OK;
+		}
+		k_msleep(POLL_MS);
+	}
+	gdfu_keys_close();
+	if (r == DFU_KEY_TIMEOUT) {
+		LOG_ERR("no session keys in %d s", KEY_WAIT_MS / 1000);
+	}
+	return r;
 }
 
 static enum dfu_result gdfu_run(const struct dfu_target *t,
@@ -343,9 +428,12 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 			"never both in one session — this package is both");
 		return DFU_REMOTE_ERROR;
 	}
-	if (b->dat.size == 0 || b->dat.size > GDFU_MAX_PAYLOAD) {
+	const uint32_t max_plain = payload->with_key ? GDFU_SEAL_MAX_PLAIN
+						     : GDFU_MAX_PAYLOAD;
+
+	if (b->dat.size == 0 || b->dat.size > max_plain) {
 		LOG_ERR("init packet is %u bytes; GDFU carries it in one frame "
-			"of at most %u", b->dat.size, GDFU_MAX_PAYLOAD);
+			"of at most %u", b->dat.size, max_plain);
 		return DFU_REMOTE_ERROR;
 	}
 	if (b->bin.size == 0 || (b->bin.size & 3u)) {
@@ -368,18 +456,34 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 		bl = b->bin.size;
 	}
 
+	static struct session s;
+
+	memset(&s, 0, sizeof(s));
+	if (payload->with_key) {
+		if (!t->gdfu.needs_key) {
+			LOG_ERR("%s asks for no key. Nothing was sent: with a key "
+				"at hand an update never goes out unsealed", t->name);
+			return DFU_KEY_NOT_SET;
+		}
+		enum dfu_result kr = wait_for_keys(t, &s.keys);
+
+		if (kr != DFU_OK) {
+			return kr;
+		}
+		s.sealed = true;
+	}
+
 	int rc = gdfu_session_begin(cfg);
 
 	if (rc) {
+		gdfu_seal_wipe(&s.keys.seal);
 		LOG_ERR("radio would not come up for the session (rc=%d)", rc);
 		return DFU_CONNECT_FAILED;
 	}
 
-	static struct session s;
 	enum dfu_result result = DFU_REMOTE_ERROR;
 	bool started = false;
 
-	memset(&s, 0, sizeof(s));
 	do {
 		sys_rand_get(&s.f.session_id, sizeof(s.f.session_id));
 	} while (s.f.session_id == 0);
@@ -389,6 +493,13 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	frame_init(&s, t, cfg, GDFU_PKT_START);
 	gdfu_start_payload(s.f.payload, b->type, sd, bl, app);
 	s.f.length = GDFU_START_PAYLOAD_LEN;
+	if (s.sealed) {
+		uint8_t plain[GDFU_START_PAYLOAD_LEN];
+
+		memcpy(plain, s.f.payload, sizeof(plain));
+		s.f.length = (uint16_t)gdfu_seal_start(&s.keys.seal, plain, 0,
+						       s.keys.nonce, s.f.payload);
+	}
 
 	uint32_t start_ms = gdfu_start_ack_timeout_ms(b->bin.size);
 
@@ -400,7 +511,9 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 
 	for (;;) {
 		rc = exchange(&s, start_ms, GDFU_MAX_RETRIES);
-		if (rc != GDFU_NACK_BUSY || k_uptime_get() > busy_until) {
+		/* Sealed: the challenge is void once that session ends, so
+		 * waiting with this START is no use. */
+		if (rc != GDFU_NACK_BUSY || k_uptime_get() > busy_until || s.sealed) {
 			break;
 		}
 		/* An earlier session of ours (or someone's) is still open
@@ -418,12 +531,19 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 		LOG_ERR("no answer to START (rc=%d)", rc);
 		result = (rc == -ECANCELED) ? DFU_DISCONNECTED_EARLY
 		       : (rc == -EIO) ? DFU_REMOTE_ERROR : DFU_CONNECT_FAILED;
+		/* Only its ACK may have been lost, and then a session is open.
+		 * The sealed ABORT frees the target now, not in 30 s. */
+		started = s.sealed;
 		goto out;
 	}
 	if (rc > 0) {
-		LOG_ERR("START refused: NACK %d (%s)", rc, nack_str(rc));
+		LOG_ERR("START refused: NACK %d (%s)", rc,
+			s.sealed && rc == GDFU_NACK_AUTH
+				? "wrong key, or its challenge ran out" : nack_str(rc));
 		if (rc == GDFU_NACK_AUTH) {
-			result = DFU_KEY_REQUIRED;
+			result = s.sealed ? DFU_KEY_REFUSED : DFU_KEY_REQUIRED;
+		} else if (rc == GDFU_NACK_BUSY && s.sealed) {
+			result = DFU_CONNECT_FAILED;
 		}
 		goto out;   /* nothing was erased: no ABORT needed */
 	}
@@ -450,8 +570,13 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	}
 	s.f.length = (uint16_t)b->dat.size;
 	s.f.offset = 0;
+	seal_data(&s);
+	/* On air, so tags included: where the image starts, and where each
+	 * frame's offset comes from. */
+	uint32_t offset = s.f.length;
+
 	rc = exchange(&s, DATA_RESEND_MS, DATA_TRIES);
-	if (rc != 0 || s.reply.offset != b->dat.size) {
+	if (rc != 0 || s.reply.offset != offset) {
 		LOG_ERR("init packet: %s", rc > 0 ? nack_str(rc) :
 			rc < 0 ? "no answer" : "target confirmed the wrong offset");
 		result = rc < 0 ? DFU_TIMEOUT : DFU_REMOTE_ERROR;
@@ -467,7 +592,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 	dfu_status_progress(0, 0, total);
 	while (sent < total) {
 		uint32_t remaining = total - sent;
-		uint16_t len = gdfu_data_chunk_len(remaining);
+		uint16_t len = MIN(gdfu_data_chunk_len(remaining), (uint16_t)max_plain);
 		uint32_t take = MIN((uint32_t)len, remaining);
 
 		frame_init(&s, t, cfg, GDFU_PKT_DATA);
@@ -481,7 +606,8 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 		 * this transport should send garbage after. */
 		memset(&s.f.payload[take], 0xFF, len - take);
 		s.f.length = len;
-		s.f.offset = b->dat.size + sent;
+		s.f.offset = offset;
+		seal_data(&s);
 
 		rc = exchange(&s, DATA_RESEND_MS, DATA_TRIES);
 		if (rc != 0) {
@@ -492,11 +618,12 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 			       : rc < 0 ? DFU_TIMEOUT : DFU_REMOTE_ERROR;
 			goto out;
 		}
-		if (s.reply.offset != s.f.offset + len) {
+		if (s.reply.offset != s.f.offset + s.f.length) {
 			LOG_ERR("target confirmed offset %u, expected %u",
-				s.reply.offset, s.f.offset + len);
+				s.reply.offset, s.f.offset + s.f.length);
 			goto out;
 		}
+		offset += s.f.length;
 		sent += take;
 
 		uint8_t pct = (uint8_t)((uint64_t)sent * 100u / total);
@@ -547,6 +674,13 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 out:
 	if (started) {
 		send_abort(&s, t, cfg);
+	}
+	if (s.sealed) {
+		gdfu_seal_wipe(&s.keys.seal);
+		/* Its challenge may be void. Only a beacon heard after this
+		 * names one that is good. */
+		gdfu_table_forget(t->gdfu.target_id);
+		s_sealed_broke = result == DFU_OK ? 0 : t->gdfu.target_id;
 	}
 	gdfu_session_end();
 	return result;

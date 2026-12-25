@@ -329,6 +329,7 @@ static const char *state_str(uint8_t st)
 	case DFU_STATUS_FAILED:        return "FAILED";
 	case DFU_STATUS_VERIFYING:     return "Verifying";
 	case DFU_STATUS_AWAITING_PIN:  return "PIN wanted";
+	case DFU_STATUS_AWAITING_KEY:  return "Key wanted";
 	default:                       return "?";
 	}
 }
@@ -354,6 +355,9 @@ static const char *result_str(uint8_t r)
 	case DFU_STATUS_RESULT_UNREACHABLE_TARGET: return "Wrong kind of target";
 	case DFU_STATUS_RESULT_NO_APP_RULE:        return "No app rule";
 	case DFU_STATUS_RESULT_KEY_REQUIRED:       return "Node needs a key";
+	case DFU_STATUS_RESULT_KEY_REFUSED:        return "Node refused the key";
+	case DFU_STATUS_RESULT_KEY_TIMEOUT:        return "No key from web app";
+	case DFU_STATUS_RESULT_KEY_NOT_SET:        return "Node has no key set";
 	default:                                   return "";
 	}
 }
@@ -723,7 +727,7 @@ static void start_run(void)
 	char path[sizeof(BUNDLE_DIR) + NAME_MAX_UI];
 
 	snprintf(path, sizeof(path), BUNDLE_DIR "/%s", s_file.name);
-	int rc = dfu_runner_start(path, s_target.id);
+	int rc = dfu_runner_start(path, s_target.id, false);
 
 	if (rc) {
 		LOG_WRN("start %s -> %s: rc=%d", path, s_target.id, rc);

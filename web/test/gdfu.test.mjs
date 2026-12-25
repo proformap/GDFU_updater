@@ -126,14 +126,18 @@ const reseal = (b) => {
     /case GDFU_NACK_AUTH:\s*return "this node needs a key";/.test(tp));
   const refused = /LOG_ERR\("START refused[\s\S]*?goto out;/.exec(tp)?.[0] ?? "";
   t("a START refused with it has its own result",
-    /if \(rc == GDFU_NACK_AUTH\) \{\s*result = DFU_KEY_REQUIRED;/.test(refused));
-  const arm = /case DFU_KEY_REQUIRED:([\s\S]*?)\n\t\tcase /.exec(read("dfu_runner.c"))?.[1] ?? "";
+    /if \(rc == GDFU_NACK_AUTH\) \{\s*result = s\.sealed \? DFU_KEY_REFUSED : DFU_KEY_REQUIRED;/.test(refused));
+  const arm = /case DFU_KEY_NOT_SET:([\s\S]*?)\n\t\tcase /.exec(read("dfu_runner.c"))?.[1] ?? "";
   t("the runner ends the run on it, without another attempt",
     /goto fail;\s*$/.test(arm) && !/attempt\+\+|runner_sleep/.test(arm));
-  t("...and reports it as such",
-    /case DFU_KEY_REQUIRED:\s*return DFU_STATUS_RESULT_KEY_REQUIRED;/.test(read("dfu_status.c")));
-  const shown = /case DFU_STATUS_RESULT_KEY_REQUIRED:\s*return "([^"]+)"/.exec(read("ui.c"))?.[1] ?? "";
-  t("the display names it within its 21 columns", /key/.test(shown) && shown.length <= 21, shown);
+  t("the other key problems end there too, a first refusal of a sealed START does not",
+    /case DFU_KEY_REFUSED:\s*if \(!refused_again\) \{\s*goto retry_soon;\s*\}\s*__fallthrough;\s*case DFU_KEY_REQUIRED:\s*case DFU_KEY_TIMEOUT:\s*case DFU_KEY_NOT_SET:/
+      .test(read("dfu_runner.c")));
+  t("...and each is reported as such", ["REQUIRED", "REFUSED", "TIMEOUT", "NOT_SET"].every((k) =>
+    new RegExp(`case DFU_KEY_${k}:\\s*return DFU_STATUS_RESULT_KEY_${k};`).test(read("dfu_status.c"))));
+  const shown = [...read("ui.c").matchAll(/case DFU_STATUS_RESULT_KEY_\w+:\s*return "([^"]+)"/g)].map((m) => m[1]);
+  t("the display names them within its 21 columns",
+    shown.length === 4 && shown.every((x) => /key/.test(x) && x.length <= 21), shown.join(" | "));
 }
 
 /* --- the compiled codec ------------------------------------------------- */

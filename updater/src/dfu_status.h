@@ -109,6 +109,8 @@ enum dfu_status_state {
 	DFU_STATUS_VERIFYING     = 11, /* peer reset; checking that it took */
 	/* Parent project's BLE pairing prompt; never set here. */
 	DFU_STATUS_AWAITING_PIN  = 12,
+	/* The next try needs session keys from the client (gdfu_keys.h). */
+	DFU_STATUS_AWAITING_KEY  = 13,
 };
 
 /* Why the run ended.
@@ -172,6 +174,15 @@ enum dfu_status_result {
 	 * Not retried: the same START gets the same answer every time.
 	 */
 	DFU_STATUS_RESULT_KEY_REQUIRED       = 18,
+	/* A sealed update was refused twice in a row, with new keys the second
+	 * time: the client's key is not the target's. */
+	DFU_STATUS_RESULT_KEY_REFUSED        = 19,
+	/* The client supplied no session keys in time. On a retry the target
+	 * may have no application left. */
+	DFU_STATUS_RESULT_KEY_TIMEOUT        = 20,
+	/* The client has a key, the target's beacon asks for none. Nothing was
+	 * sent: a forged beacon must not get the firmware unsealed. */
+	DFU_STATUS_RESULT_KEY_NOT_SET        = 21,
 };
 
 /* Start a new run: clears the snapshot, starts the elapsed clock, and enters

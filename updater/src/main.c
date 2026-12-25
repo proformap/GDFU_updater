@@ -398,7 +398,7 @@ int main(void)
 				"flashed. Set a mapping, or clear auto_flash.");
 			led_set_state(LED_STATE_DONE_FAIL);
 		} else {
-			rc = dfu_runner_start(NULL, NULL);
+			rc = dfu_runner_start(NULL, NULL, false);
 			if (rc) {
 				LOG_ERR("auto_flash: dfu_runner_start rc=%d", rc);
 			} else {
