@@ -93,6 +93,10 @@ size_t survey_get(struct survey_row *out, size_t max, size_t off, size_t *total)
 				r->count   = tmp[i].count;
 				r->channel = tmp[i].board_id;
 				r->flags   = SURVEY_F_DFU;
+				r->auth    = tmp[i].auth;
+				if (r->auth.needed) {
+					r->flags |= SURVEY_F_AUTH;
+				}
 				/* "Would auto-flash go for this?" — against the
 				 * same name the runner will use, so the answer
 				 * cannot differ from what a run then does. */

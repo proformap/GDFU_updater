@@ -135,6 +135,30 @@ int gdfu_frame_encode(const struct gdfu_frame *f, uint8_t *out, size_t cap);
  * frame that does not fill it is not a frame. */
 int gdfu_frame_decode(const uint8_t *buf, size_t len, struct gdfu_frame *out);
 
+/* A BEACON's payload: [board:1][capabilities:1], and from a target that holds
+ * a node key also [challenge:16][fingerprint:4]. Capability 0x02 says that it
+ * refuses everything that is not sealed (gdfu_seal.h). */
+#define GDFU_CAP_AUTH        0x02u
+#define GDFU_CHALLENGE_LEN   16u
+#define GDFU_FINGERPRINT_LEN 4u
+#define GDFU_AUTH_BEACON_LEN (2u + GDFU_CHALLENGE_LEN + GDFU_FINGERPRINT_LEN)
+
+/* What a beacon says about its key. All of it is public. */
+struct gdfu_beacon_auth {
+	bool    needed;     /* GDFU_CAP_AUTH: it refuses an update without a key */
+	bool    complete;   /* challenge and fingerprint were there too */
+	uint8_t challenge[GDFU_CHALLENGE_LEN];
+	/* All zero: the target has a key slot in use but no valid key, and
+	 * refuses every update until it gets a new one. */
+	uint8_t fingerprint[GDFU_FINGERPRINT_LEN];
+};
+
+/* Read a decoded BEACON's payload. Returns the board ID, 0 for the empty
+ * payload of an older bootloader. `auth` is always filled, with zeros where
+ * the beacon said nothing. Bytes after the known ones are ignored, as the
+ * contract asks. */
+uint8_t gdfu_beacon_parse(const struct gdfu_frame *f, struct gdfu_beacon_auth *auth);
+
 /* The 16-byte START payload: Nordic's dfu_start_packet_t, packed and
  * **little-endian**, unlike the frame around it —
  * [mode:1][pad:3][sd_size:4][bl_size:4][app_size:4]. */

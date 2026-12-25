@@ -133,7 +133,8 @@ enum fsx_mgmt_cmd {
 	 *          "truncated":bool,
 	 *          "entries": [ { "id":tstr, "name":tstr, "rssi":int,
 	 *                         "best":int, "n":uint, "ch":uint,
-	 *                         "fl":uint }, ... ] }
+	 *                         "fl":uint, "chal":bstr?,
+	 *                         "fp":bstr? }, ... ] }
 	 *
 	 * `kind` is enum survey_kind; only 3 (GDFU beacons) exists in this
 	 * build. `kinds` is the bitmask of kinds this device can run, 0 when
@@ -159,6 +160,16 @@ enum fsx_mgmt_cmd {
 	 *
 	 * `rssi` is the latest beacon and `best` the strongest of the survey.
 	 * `n` counts beacons, `ch` is the board ID and `fl` is SURVEY_F_*.
+	 *
+	 * `chal` (16 bytes) and `fp` (4) come only from a target that holds a
+	 * node key: the challenge its next update must be sealed for, and the
+	 * fingerprint of that key. Both are from its latest beacon and public.
+	 * SURVEY_F_AUTH without them is a beacon that was too short, and such a
+	 * target cannot be updated either. `fp` of all zeros means that the
+	 * target has no valid key left.
+	 *
+	 * A response may hold fewer rows than `count`, because rows with a
+	 * challenge are longer: follow `truncated`, never the row count.
 	 *
 	 * Entries come back in **insertion order** and the client sorts them;
 	 * see survey_get() for why signal order would corrupt pagination.

@@ -163,7 +163,24 @@ export const SURVEY_KIND = { GDFU: 3 };
 /* SURVEY_F_* in the same header. One bitfield rather than two optional keys,
  * because the two radios have different interesting properties and a client
  * renders one extra column per tab. */
-export const SURVEY_FLAG = { DFU: 1, SECURE: 2, MATCH: 4 };
+export const SURVEY_FLAG = { DFU: 1, SECURE: 2, MATCH: 4, AUTH: 8 };
+
+/* What a SCAN row says about the target's node key: null when it needs none,
+ * else `{ challenge, fingerprint }` — 16 bytes, and 8 hex digits as the
+ * password entry and INFO_UF2.TXT write them. Both are null when the beacon
+ * did not carry them; an update is then not possible.
+ *
+ * Null is also the answer for updater firmware from before this field, so it
+ * does not prove that a target has no key. */
+export function targetAuth(row) {
+  if (!((row?.fl ?? 0) & SURVEY_FLAG.AUTH)) return null;
+  const { chal, fp } = row;
+  if (chal?.length !== 16 || fp?.length !== 4) return { challenge: null, fingerprint: null };
+  return {
+    challenge: Uint8Array.from(chal),
+    fingerprint: Array.from(fp, (b) => b.toString(16).padStart(2, "0")).join("").toUpperCase(),
+  };
+}
 
 /* Which band an RSSI falls in. Anything that is not a number reads as the
  * weakest band rather than throwing: a row with no sighting yet must still
@@ -591,7 +608,8 @@ export class SmpClient extends EventTarget {
   }
   /* Survey the air. Resolves to
    * `{ kind, kinds, scanning, total, truncated,
-   *    entries: [{ id, name, rssi, best, n, ch, fl }] }`.
+   *    entries: [{ id, name, rssi, best, n, ch, fl, chal?, fp? }] }`.
+   * `chal` and `fp` belong to a target with a node key: see targetAuth().
    *
    * `kind` selects the radio (SURVEY_KIND). `kinds` comes back as the bitmask
    * of radios this build has (GDFU only where the SX1262 answered at boot),

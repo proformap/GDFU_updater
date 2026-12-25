@@ -172,6 +172,20 @@ same("ABORT payload", one(`abort ${KEYS}`), V.abort);
     ["0", "1", I.target_id, "22",
      h2(F.beacon.board) + h2(F.beacon.caps) + I.challenge + V.fingerprint].join(" "));
   same("BEACON frame", enc(1, `0x${seq}`, 0, payload, "0"), F.beacon.hex);
+
+  /* What the firmware makes of a beacon's payload. */
+  const read = (p) => frame([`beacon ${p}`])[0];
+  const none = `${"0".repeat(32)} ${"0".repeat(8)}`;
+  const full = `5 1 1 ${I.challenge} ${V.fingerprint}`;
+  same("the vector's beacon needs a key: challenge and fingerprint read", read(payload), full);
+  same("bytes after the known ones are ignored", read(payload + "AABBCC"), full);
+  same("a target without a key: 2 bytes, as today", read("0501"), `5 0 0 ${none}`);
+  same("...1 byte", read("05"), `5 0 0 ${none}`);
+  same("...and none, an older bootloader", read("-"), `0 0 0 ${none}`);
+  same("without the capability, the bytes after it mean nothing",
+    read("0501" + payload.slice(4)), `5 0 0 ${none}`);
+  same("a key but no challenge is needed, not complete", read("0502"), `5 1 0 ${none}`);
+  same("...nor is one that is a byte short", read(payload.slice(0, -2)), `5 1 0 ${none}`);
 }
 
 /* The firmware commands use the same two primitives. The updater never sends

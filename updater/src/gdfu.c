@@ -76,7 +76,8 @@ bool gdfu_radio_present(void)
 
 /* ---- Table ------------------------------------------------------------- */
 
-static void table_note(uint32_t id, uint8_t board, uint8_t profile, int8_t rssi)
+static void table_note(uint32_t id, uint8_t board, uint8_t profile, int8_t rssi,
+		       const struct gdfu_beacon_auth *auth)
 {
 	int64_t now = k_uptime_get();
 
@@ -113,10 +114,19 @@ static void table_note(uint32_t id, uint8_t board, uint8_t profile, int8_t rssi)
 		LOG_INF("heard GDFU target %08X (board %u, %s) at %d dBm", id,
 			board, gdfu_board_name(board) ? gdfu_board_name(board) : "?",
 			rssi);
+		if (auth->complete) {
+			LOG_INF("%08X needs a key, fingerprint %02X%02X%02X%02X", id,
+				auth->fingerprint[0], auth->fingerprint[1],
+				auth->fingerprint[2], auth->fingerprint[3]);
+		} else if (auth->needed) {
+			LOG_WRN("%08X needs a key, but its beacon has no "
+				"challenge", id);
+		}
 	}
 	b->board_id  = board;
 	b->profile   = profile;
 	b->rssi      = rssi;
+	b->auth      = *auth;
 	if (rssi > b->best) {
 		b->best = rssi;
 	}
@@ -250,9 +260,10 @@ static void listen_thread(void *a, void *b, void *c)
 		    f.type != GDFU_PKT_BEACON || f.target_id == 0) {
 			continue;
 		}
-		/* An empty payload is an older bootloader: board 0, unknown.
-		 * Extra bytes are ignored, as the contract says. */
-		table_note(f.target_id, f.length ? f.payload[0] : 0, f.profile, rssi);
+		struct gdfu_beacon_auth auth;
+		uint8_t board = gdfu_beacon_parse(&f, &auth);
+
+		table_note(f.target_id, board, f.profile, rssi, &auth);
 	}
 }
 

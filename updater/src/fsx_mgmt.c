@@ -59,13 +59,20 @@ LOG_MODULE_REGISTER(fsx_mgmt, LOG_LEVEL_INF);
 /* Entries per SCAN response.
  *
  * Bounded by CONFIG_MCUMGR_TRANSPORT_NETBUF_SIZE (1024), not by the survey
- * table: a row costs roughly 60 bytes encoded — a 26-character address
- * string, a name up to BLE_SCANNER_NAME_MAX, four small integers and their
- * keys — so a dozen is the most that reliably fits with the envelope. The
- * client paginates with `off` exactly as it does for `list`, and gets the
- * whole table across two round trips.
+ * table: a GDFU row costs up to about 80 bytes encoded, so a dozen is the most
+ * that fits with the envelope. A row with a challenge costs 30 more, and then
+ * fewer fit: fsx_scan() ends the page before the first row that would not, and
+ * says `truncated`. The client paginates with `off` exactly as it does for
+ * `list`, and gets the whole table across two round trips.
  */
 #define FSX_SCAN_MAX_ENTRIES  12
+/* The most a SCAN row takes besides the text of `id` and `name`, what a
+ * challenge and fingerprint add, and what follows the last row. Held to the
+ * encoding by scanner.test.mjs. Too small, and a full page fails as a whole
+ * with EMSGSIZE. */
+#define FSX_SCAN_ROW_BYTES    43
+#define FSX_SCAN_AUTH_BYTES   30
+#define FSX_SCAN_TAIL_BYTES   13
 
 /* Copy a zcbor tstr into `dst` (null-terminated). Returns false on
  * empty/too-long input.
@@ -522,6 +529,16 @@ static int64_t s_smp_scan_at;
 
 /* ---------- registration ---------- */
 
+/* Is there room for this row and the end of the answer? */
+static bool scan_row_fits(const zcbor_state_t *zse, const struct survey_row *e)
+{
+	size_t need = FSX_SCAN_ROW_BYTES + strlen(e->id) + strlen(e->name) +
+		      (e->auth.complete ? FSX_SCAN_AUTH_BYTES : 0) +
+		      FSX_SCAN_TAIL_BYTES;
+
+	return (size_t)(zse->payload_end - zse->payload) >= need;
+}
+
 /* SCAN — see fsx_mgmt.h for the contract. */
 static int fsx_scan(struct smp_streamer *ctxt)
 {
@@ -586,13 +603,18 @@ static int fsx_scan(struct smp_streamer *ctxt)
 	       && zcbor_tstr_put_lit(zse, "entries")
 	       && zcbor_list_start_encode(zse, FSX_SCAN_MAX_ENTRIES);
 
-	for (size_t i = 0; ok && i < n; i++) {
-		const struct survey_row *e = &page[i];
+	size_t sent = 0;
 
+	for (; ok && sent < n; sent++) {
+		const struct survey_row *e = &page[sent];
+
+		if (!scan_row_fits(zse, e)) {
+			break;
+		}
 		/* `id` is the target's pin as the firmware renders it (8 hex
 		 * digits for GDFU), so a client hands it back to TRIGGER_DFU
 		 * unchanged. */
-		ok = zcbor_map_start_encode(zse, 7)
+		ok = zcbor_map_start_encode(zse, 9)
 		  && zcbor_tstr_put_lit(zse, "id")
 		  && zcbor_tstr_encode_ptr(zse, e->id, strlen(e->id))
 		  && zcbor_tstr_put_lit(zse, "name")
@@ -606,14 +628,22 @@ static int fsx_scan(struct smp_streamer *ctxt)
 		  && zcbor_tstr_put_lit(zse, "ch")
 		  && zcbor_uint32_put(zse, e->channel)
 		  && zcbor_tstr_put_lit(zse, "fl")
-		  && zcbor_uint32_put(zse, e->flags)
-		  && zcbor_map_end_encode(zse, 7);
+		  && zcbor_uint32_put(zse, e->flags);
+		if (ok && e->auth.complete) {
+			ok = zcbor_tstr_put_lit(zse, "chal")
+			  && zcbor_bstr_encode_ptr(zse, (const char *)e->auth.challenge,
+						   sizeof(e->auth.challenge))
+			  && zcbor_tstr_put_lit(zse, "fp")
+			  && zcbor_bstr_encode_ptr(zse, (const char *)e->auth.fingerprint,
+						   sizeof(e->auth.fingerprint));
+		}
+		ok = ok && zcbor_map_end_encode(zse, 9);
 	}
 
 	ok = ok
 	  && zcbor_list_end_encode(zse, FSX_SCAN_MAX_ENTRIES)
 	  && zcbor_tstr_put_lit(zse, "truncated")
-	  && zcbor_bool_put(zse, (off + n) < total);
+	  && zcbor_bool_put(zse, (off + sent) < total);
 
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
