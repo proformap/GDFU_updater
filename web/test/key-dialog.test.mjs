@@ -121,6 +121,13 @@ t("the scanner is closed behind it", !d.querySelector("#scanner-overlay"));
   t("...with a submit button", form().querySelectorAll('button[type="submit"]').length === 1 &&
     [...form().querySelectorAll("button")].every((b) => b.hasAttribute("type")));
   t("the key field has the focus", d.activeElement === keyIn());
+  /* A phone's keyboard leaves about 330 px. */
+  const more = form().querySelector("details");
+  t("only file, node, two fields and one button are in view, the rest is folded",
+    !more.open && [...form().querySelectorAll("button")].filter((b) => !more.contains(b)).length === 1 &&
+    [...form().querySelectorAll("p")].filter((p) => !more.contains(p)).length === 1);
+  t("...with the file and the node named",
+    /repeater_gdfu\.zip to .*Solar/.test(form().querySelector(".key-what").textContent.replace(/\s+/g, " ")));
 }
 await press(btn("Copy ID"));
 await press(btn("Copy key"));
