@@ -1,5 +1,6 @@
 /*
- * Bluetooth pairing with a PIN on the display (CONFIG_APP_BT_PAIRING).
+ * Bluetooth pairing with a PIN on the display, or on the USB console of a board
+ * without one (CONFIG_APP_BT_PAIRING).
  */
 #pragma once
 
@@ -11,7 +12,7 @@
 /* Without pairing nobody could open MCUmgr, and the services below would stay
  * open. Kconfig only warns when a board cannot have APP_BT_PAIRING. */
 #if defined(CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN) && !defined(CONFIG_APP_BT_PAIRING)
-#error "MCUmgr wants a paired client, but this board has no pairing (no display?)"
+#error "MCUmgr wants a paired client, but this board has no pairing (no display, no console?)"
 #endif
 
 /* Permissions for the updater's own GATT services. With pairing, the host

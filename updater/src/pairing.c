@@ -1,5 +1,6 @@
 /*
- * Bluetooth pairing with a PIN on the display (CONFIG_APP_BT_PAIRING).
+ * Bluetooth pairing with a PIN on the display, or on the USB console of a board
+ * without one (CONFIG_APP_BT_PAIRING).
  *
  * The board only says that it has a display. The client then has to ask its
  * user for the six digits. The host makes a new random PIN for every pairing.
@@ -7,8 +8,8 @@
  * With CONFIG_APP_BT_PAIRING_CONFIRM it says that it has a yes/no key too. Both
  * sides then show the same digits, and both users have to agree.
  *
- * The PIN goes to the display and nowhere else: the log is readable over
- * Bluetooth and is kept in /lfs1.
+ * The PIN goes to the display or the console and nowhere else: the log is
+ * readable over Bluetooth and is kept in /lfs1.
  */
 
 #include <zephyr/bluetooth/bluetooth.h>
@@ -16,6 +17,10 @@
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#ifdef CONFIG_APP_BT_PAIRING_USB_PIN
+#include <stdio.h>
+#include <zephyr/drivers/uart.h>
+#endif
 #ifdef CONFIG_APP_BT_PAIRING_STORE
 #include <zephyr/settings/settings.h>
 #include <zephyr/storage/flash_map.h>
@@ -32,6 +37,47 @@ static enum pairing_ask s_ask;
 static uint32_t s_digits;
 static bool s_same;
 
+#ifdef CONFIG_APP_BT_PAIRING_USB_PIN
+#define PIN_WHERE "USB console"
+
+/* Again while the client waits: whoever opens the port late still sees it, and
+ * a USB port nobody reads drops text once its buffer is full. */
+#define USB_REPEAT K_SECONDS(3)
+
+/* Straight to the port. printk() would do for the console alone, but here it
+ * feeds the log (CONFIG_LOG_PRINTK). */
+static void usb_show(struct k_work *work)
+{
+	static const struct device *const port = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+	uint32_t digits;
+	char line[64];
+
+	if (pairing_ask_get(&digits) != PAIRING_ASK_PIN || !device_is_ready(port)) {
+		return;
+	}
+	snprintf(line, sizeof(line), "\r\n*** Bluetooth pairing PIN: %06u ***\r\n",
+		 (unsigned int)digits);
+	for (const char *c = line; *c != '\0'; c++) {
+		uart_poll_out(port, *c);
+	}
+	k_work_reschedule(k_work_delayable_from_work(work), USB_REPEAT);
+}
+
+static K_WORK_DELAYABLE_DEFINE(s_usb_work, usb_show);
+
+static void show_now(void)
+{
+	k_work_reschedule(&s_usb_work, K_NO_WAIT);
+}
+#else
+#define PIN_WHERE "display"
+
+static void show_now(void)
+{
+	ui_redraw();
+}
+#endif
+
 static void ask_show(struct bt_conn *conn, enum pairing_ask ask, uint32_t digits)
 {
 	struct bt_conn *old = NULL;
@@ -46,7 +92,7 @@ static void ask_show(struct bt_conn *conn, enum pairing_ask ask, uint32_t digits
 	if (old != NULL) {
 		bt_conn_unref(old);
 	}
-	ui_redraw();
+	show_now();
 }
 
 static void ask_hide(struct bt_conn *conn)
@@ -63,7 +109,7 @@ static void ask_hide(struct bt_conn *conn)
 	}
 	if (was_shown) {
 		bt_conn_unref(conn);
-		ui_redraw();
+		show_now();
 	}
 }
 
@@ -122,7 +168,7 @@ void pairing_answer(uint32_t digits, bool same)
 
 static void on_passkey_display(struct bt_conn *conn, unsigned int passkey)
 {
-	LOG_INF("pairing: PIN is on the display");
+	LOG_INF("pairing: PIN is on the " PIN_WHERE);
 	ask_show(conn, PAIRING_ASK_PIN, passkey);
 }
 
@@ -310,7 +356,7 @@ static void forget_all(struct k_work *work)
 	int rc = bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
 
 	LOG_INF("pairings: all forgotten rc=%d, %d left", rc, pairing_count());
-	ui_redraw();
+	show_now();
 }
 
 static K_WORK_DEFINE(s_forget_work, forget_all);

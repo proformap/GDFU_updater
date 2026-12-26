@@ -85,17 +85,33 @@ config APP_DISPLAY_MONO_SCALE_INIT_PRIORITY
 	help
 	  After the panel's (DISPLAY_INIT_PRIORITY, 85), which it needs ready.
 
+# From the devicetree: "depends on UART_CONSOLE" makes a dependency loop with
+# the NVS that APP_BT_PAIRING_STORE selects.
+APP_DT_CONSOLE := zephyr,console
+
 config APP_BT_PAIRING
-	bool "Bluetooth pairing with a PIN on the display (test)"
-	depends on BT_SMP && APP_UI
+	bool "Bluetooth pairing with a PIN (test)"
+	depends on BT_SMP
+	depends on APP_UI || $(dt_chosen_enabled,$(APP_DT_CONSOLE))
 	depends on MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN
 	help
-	  Shows a new random PIN on the display for every pairing. See
-	  pairing-test.conf, the only configuration that sets it.
+	  Makes a new random PIN for every pairing and shows it on the display,
+	  or on the USB console if the board has none. See pairing-test.conf,
+	  the only configuration that sets it.
+
+config APP_BT_PAIRING_USB_PIN
+	def_bool y
+	depends on APP_BT_PAIRING && !APP_UI
+	help
+	  No display: the PIN goes to the USB console, so pairing needs a
+	  computer and a cable, once per phone or computer. Chosen over a fixed
+	  PIN: whoever records one pairing can work out a fixed PIN and use it
+	  later. The PIN does not go through the log, which is kept in /lfs1
+	  and sent over Bluetooth.
 
 config APP_BT_PAIRING_CONFIRM
 	bool "Compare a code and confirm it on the board instead of typing a PIN"
-	depends on APP_BT_PAIRING
+	depends on APP_BT_PAIRING && APP_UI
 	help
 	  The display and the phone or computer show the same six digits, and
 	  both have to say yes: here a long press of the button, or a press of
