@@ -174,12 +174,34 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 }
 
 #ifdef CONFIG_APP_BT_PAIRING
-/* With pairing, only once the link is encrypted: nothing else should change on
- * the link while the user types the PIN. */
+/* Usually the client has asked for both already. */
+static void request_fast_link(struct bt_conn *conn)
+{
+	struct bt_conn_info info;
+	int rc = bt_conn_get_info(conn, &info);
+
+	if (rc) {
+		LOG_WRN("conn info rc=%d", rc);
+		return;
+	}
+	if (info.le.phy->tx_phy != BT_GAP_LE_PHY_2M ||
+	    info.le.phy->rx_phy != BT_GAP_LE_PHY_2M) {
+		rc = bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+		LOG_INF("asked for 2M PHY rc=%d", rc);
+	}
+	if (info.le.data_len->tx_max_len < BT_GAP_DATA_LEN_MAX) {
+		rc = bt_conn_le_data_len_update(conn, BT_LE_DATA_LEN_PARAM_MAX);
+		LOG_INF("asked for long packets rc=%d", rc);
+	}
+}
+
+/* With pairing, only once the link is encrypted: nothing the board asks for
+ * should run into the start of encryption. */
 static void on_security_changed(struct bt_conn *conn, bt_security_t level,
 				enum bt_security_err err)
 {
 	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
+		request_fast_link(conn);
 		request_fast_params(conn);
 	}
 }
