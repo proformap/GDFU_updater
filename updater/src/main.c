@@ -95,9 +95,19 @@ static const struct bt_le_conn_param s_fast_param =
  */
 #define ADV_RETRY_MS 1000
 
+/* With CONFIG_BT_PRIVACY the host would advertise a changing address. Keep the
+ * fixed one, so clients still recognise the board. */
+#ifdef CONFIG_BT_PRIVACY
+#define ADV_PARAM BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_USE_IDENTITY, \
+				  BT_GAP_ADV_FAST_INT_MIN_1, \
+				  BT_GAP_ADV_FAST_INT_MAX_1, NULL)
+#else
+#define ADV_PARAM BT_LE_ADV_CONN_FAST_1
+#endif
+
 static int adv_start_raw(void)
 {
-	int rc = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad),
+	int rc = bt_le_adv_start(ADV_PARAM, ad, ARRAY_SIZE(ad),
 				 sd, ARRAY_SIZE(sd));
 	return rc == -EALREADY ? 0 : rc;
 }
