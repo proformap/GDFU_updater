@@ -287,6 +287,9 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 
 static int bt_ready(void)
 {
+#ifdef CONFIG_APP_BT_PAIRING
+	pairing_store_open();
+#endif
 	int rc = bt_enable(NULL);
 	if (rc) {
 		LOG_ERR("bt_enable rc=%d", rc);
@@ -294,6 +297,7 @@ static int bt_ready(void)
 	}
 	bt_gatt_cb_register(&gatt_callbacks);
 #ifdef CONFIG_APP_BT_PAIRING
+	pairing_store_load();
 	(void)pairing_init();
 #endif
 	rc = adv_start_raw();

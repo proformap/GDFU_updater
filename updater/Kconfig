@@ -102,6 +102,22 @@ config APP_BT_PAIRING_CONFIRM
 	  the joystick. Nobody can pair without touching the board. A client
 	  that can only type digits still gets the PIN.
 
+config APP_BT_PAIRING_STORE
+	bool "Remember paired devices after a restart"
+	depends on APP_BT_PAIRING && SETTINGS && FLASH_PAGE_LAYOUT
+	depends on $(dt_nodelabel_enabled,storage_partition)
+	default y
+	select NVS
+	select BT_SETTINGS
+	help
+	  Keeps the Bluetooth keys in the storage_partition, which only the
+	  ESP32-S3 boards have so far. Not in /lfs1: clients can read and
+	  delete the files there. The keys are not encrypted, so someone who
+	  has the board and a USB cable can read them.
+
+	  Without it, a restart forgets every device, and each phone or
+	  computer has to forget the updater too before it can pair again.
+
 if APP_UI
 
 config APP_UI_BLANK_S

@@ -36,6 +36,22 @@
  * If it fails, nobody can pair, so the protected services stay closed. */
 int pairing_init(void);
 
+/* Paired devices are kept over a restart with CONFIG_APP_BT_PAIRING_STORE.
+ * Without it both calls do nothing.
+ *
+ * Before bt_enable(), which fails if the storage cannot be opened: opens it,
+ * and erases it if it is unreadable. */
+void pairing_store_open(void);
+/* After bt_enable(), before advertising: Bluetooth is only ready then. */
+void pairing_store_load(void);
+
+/* How many devices are paired. */
+int pairing_count(void);
+
+/* Forget them all, here only: each phone or computer has to forget the updater
+ * too. Closes a paired link. Returns at once. */
+void pairing_forget_all(void);
+
 enum pairing_ask {
 	PAIRING_ASK_NONE,      /* no pairing waits for anyone */
 	PAIRING_ASK_PIN,       /* show the digits, the client's user types them */

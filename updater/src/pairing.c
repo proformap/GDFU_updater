@@ -16,6 +16,10 @@
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#ifdef CONFIG_APP_BT_PAIRING_STORE
+#include <zephyr/settings/settings.h>
+#include <zephyr/storage/flash_map.h>
+#endif
 
 #include "pairing.h"
 
@@ -241,6 +245,80 @@ BT_CONN_CB_DEFINE(pairing_conn_cb) = {
 	.security_changed = on_security_changed,
 	.disconnected = on_disconnected,
 };
+
+#ifdef CONFIG_APP_BT_PAIRING_STORE
+/* Without this, an unreadable partition would leave the board without
+ * Bluetooth. It holds nothing but the pairings. */
+void pairing_store_open(void)
+{
+	const struct flash_area *fa;
+	int rc = settings_subsys_init();
+
+	if (rc == 0) {
+		return;
+	}
+	LOG_WRN("pairings: storage unreadable rc=%d, erasing it", rc);
+	rc = flash_area_open(PARTITION_ID(storage_partition), &fa);
+	if (rc == 0) {
+		rc = flash_area_erase(fa, 0, fa->fa_size);
+		flash_area_close(fa);
+	}
+	if (rc == 0) {
+		rc = settings_subsys_init();
+	}
+	if (rc) {
+		LOG_ERR("pairings: no storage rc=%d", rc);
+	}
+}
+
+void pairing_store_load(void)
+{
+	int rc = settings_load();
+
+	if (rc || !bt_is_ready()) {
+		LOG_ERR("pairings: load rc=%d, Bluetooth %sready", rc,
+			bt_is_ready() ? "" : "not ");
+		return;
+	}
+	LOG_INF("pairings: %d remembered", pairing_count());
+}
+#else
+void pairing_store_open(void) { }
+void pairing_store_load(void) { }
+#endif
+
+static void count_bond(const struct bt_bond_info *info, void *user_data)
+{
+	ARG_UNUSED(info);
+	(*(int *)user_data)++;
+}
+
+int pairing_count(void)
+{
+	int n = 0;
+
+	bt_foreach_bond(BT_ID_DEFAULT, count_bond, &n);
+	return n;
+}
+
+/* On the system workqueue: closes links and writes flash, and the UI thread's
+ * stack is not sized for that. */
+static void forget_all(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	int rc = bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
+
+	LOG_INF("pairings: all forgotten rc=%d, %d left", rc, pairing_count());
+	ui_redraw();
+}
+
+static K_WORK_DEFINE(s_forget_work, forget_all);
+
+void pairing_forget_all(void)
+{
+	k_work_submit(&s_forget_work);
+}
 
 int pairing_init(void)
 {
