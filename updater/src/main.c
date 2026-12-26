@@ -139,6 +139,15 @@ static void adv_restart_fn(struct k_work *work)
 	k_work_reschedule(&s_adv_restart, K_MSEC(ADV_RETRY_MS));
 }
 
+static void request_fast_params(struct bt_conn *conn)
+{
+	int rc = bt_conn_le_param_update(conn, &s_fast_param);
+
+	if (rc && rc != -EALREADY) {
+		LOG_WRN("conn param update rc=%d", rc);
+	}
+}
+
 static void on_connected(struct bt_conn *conn, uint8_t err)
 {
 	if (err) {
@@ -159,11 +168,22 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	 * start advertising mid-session. */
 	k_work_cancel_delayable(&s_adv_restart);
 
-	int rc = bt_conn_le_param_update(conn, &s_fast_param);
-	if (rc && rc != -EALREADY) {
-		LOG_WRN("conn param update rc=%d", rc);
+	if (!IS_ENABLED(CONFIG_APP_BT_PAIRING)) {
+		request_fast_params(conn);
 	}
 }
+
+#ifdef CONFIG_APP_BT_PAIRING
+/* With pairing, only once the link is encrypted: nothing else should change on
+ * the link while the user types the PIN. */
+static void on_security_changed(struct bt_conn *conn, bt_security_t level,
+				enum bt_security_err err)
+{
+	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
+		request_fast_params(conn);
+	}
+}
+#endif
 
 static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 {
@@ -231,6 +251,9 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 	.le_param_updated    = on_le_param_updated,
 	.le_phy_updated      = on_le_phy_updated,
 	.le_data_len_updated = on_le_data_len_updated,
+#ifdef CONFIG_APP_BT_PAIRING
+	.security_changed    = on_security_changed,
+#endif
 };
 
 static int bt_ready(void)
