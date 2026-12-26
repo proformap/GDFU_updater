@@ -8,6 +8,12 @@
 
 #include <zephyr/bluetooth/gatt.h>
 
+/* Without pairing nobody could open MCUmgr, and the services below would stay
+ * open. Kconfig only warns when a board cannot have APP_BT_PAIRING. */
+#if defined(CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN) && !defined(CONFIG_APP_BT_PAIRING)
+#error "MCUmgr wants a paired client, but this board has no pairing (no display?)"
+#endif
+
 /* Permissions for the updater's own GATT services. With pairing, the host
  * refuses every read, write and subscription until the link is encrypted with
  * a key from a PIN pairing. The MCUmgr service has its own setting for the
@@ -30,8 +36,20 @@
  * If it fails, nobody can pair, so the protected services stay closed. */
 int pairing_init(void);
 
-/* The PIN to show now, 0..999999. False when no pairing waits for one. */
-bool pairing_pin_get(uint32_t *pin);
+enum pairing_ask {
+	PAIRING_ASK_NONE,      /* no pairing waits for anyone */
+	PAIRING_ASK_PIN,       /* show the digits, the client's user types them */
+	PAIRING_ASK_COMPARE,   /* show the digits, wait for pairing_answer() */
+	PAIRING_ASK_WAIT,      /* answered here, not yet by the client */
+};
+
+/* What the display has to show now. digits: 0..999999. */
+enum pairing_ask pairing_ask_get(uint32_t *digits);
+
+/* The answer to PAIRING_ASK_COMPARE: are they the same? "No" ends the pairing
+ * and closes the link. digits: the ones the user saw. If another pairing has
+ * replaced them, or none is waiting, the answer is ignored. */
+void pairing_answer(uint32_t digits, bool same);
 
 /* ui.c: draw the next frame now instead of at the next tick. */
 void ui_redraw(void);

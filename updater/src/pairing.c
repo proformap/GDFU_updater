@@ -4,6 +4,9 @@
  * The board only says that it has a display. The client then has to ask its
  * user for the six digits. The host makes a new random PIN for every pairing.
  *
+ * With CONFIG_APP_BT_PAIRING_CONFIRM it says that it has a yes/no key too. Both
+ * sides then show the same digits, and both users have to agree.
+ *
  * The PIN goes to the display and nowhere else: the log is readable over
  * Bluetooth and is kept in /lfs1.
  */
@@ -19,57 +22,118 @@
 LOG_MODULE_REGISTER(pairing, LOG_LEVEL_INF);
 
 static struct k_spinlock s_lock;
-/* The link the PIN belongs to. Only ever compared, never used, so it holds
- * no reference. */
-static const struct bt_conn *s_conn;
-static uint32_t s_pin;
+/* The link the digits belong to. Holds a reference. */
+static struct bt_conn *s_conn;
+static enum pairing_ask s_ask;
+static uint32_t s_digits;
+static bool s_same;
 
-static void pin_show(const struct bt_conn *conn, uint32_t pin)
+static void ask_show(struct bt_conn *conn, enum pairing_ask ask, uint32_t digits)
 {
+	struct bt_conn *old = NULL;
+
+	(void)bt_conn_ref(conn);
 	K_SPINLOCK(&s_lock) {
+		old = s_conn;
 		s_conn = conn;
-		s_pin = pin;
+		s_ask = ask;
+		s_digits = digits;
+	}
+	if (old != NULL) {
+		bt_conn_unref(old);
 	}
 	ui_redraw();
 }
 
-static void pin_hide(const struct bt_conn *conn)
+static void ask_hide(struct bt_conn *conn)
 {
 	bool was_shown = false;
 
 	K_SPINLOCK(&s_lock) {
 		if (s_conn != NULL && s_conn == conn) {
 			s_conn = NULL;
-			s_pin = 0;
+			s_ask = PAIRING_ASK_NONE;
+			s_digits = 0;
 			was_shown = true;
 		}
 	}
 	if (was_shown) {
+		bt_conn_unref(conn);
 		ui_redraw();
 	}
 }
 
-bool pairing_pin_get(uint32_t *pin)
+enum pairing_ask pairing_ask_get(uint32_t *digits)
 {
-	bool shown = false;
+	enum pairing_ask ask = PAIRING_ASK_NONE;
 
 	K_SPINLOCK(&s_lock) {
-		shown = s_conn != NULL;
-		*pin = s_pin;
+		ask = s_ask;
+		*digits = s_digits;
 	}
-	return shown;
+	return ask;
+}
+
+/* On the system workqueue: the host calculates the pairing's last check in
+ * this call, and the UI thread's stack is not sized for that. */
+static void send_answer(struct k_work *work)
+{
+	struct bt_conn *conn = NULL;
+	bool same = false;
+
+	ARG_UNUSED(work);
+	K_SPINLOCK(&s_lock) {
+		if (s_conn != NULL && s_ask == PAIRING_ASK_WAIT) {
+			conn = bt_conn_ref(s_conn);
+			same = s_same;
+		}
+	}
+	if (conn == NULL) {
+		return;   /* the client gave up in the meantime */
+	}
+
+	int rc = same ? bt_conn_auth_passkey_confirm(conn) : bt_conn_auth_cancel(conn);
+
+	LOG_INF("pairing: %s on the board rc=%d", same ? "confirmed" : "refused", rc);
+	bt_conn_unref(conn);
+}
+
+static K_WORK_DEFINE(s_answer_work, send_answer);
+
+void pairing_answer(uint32_t digits, bool same)
+{
+	bool asked = false;
+
+	K_SPINLOCK(&s_lock) {
+		if (s_ask == PAIRING_ASK_COMPARE && s_digits == digits) {
+			s_ask = PAIRING_ASK_WAIT;
+			s_same = same;
+			asked = true;
+		}
+	}
+	if (asked) {
+		k_work_submit(&s_answer_work);
+	}
 }
 
 static void on_passkey_display(struct bt_conn *conn, unsigned int passkey)
 {
 	LOG_INF("pairing: PIN is on the display");
-	pin_show(conn, passkey);
+	ask_show(conn, PAIRING_ASK_PIN, passkey);
 }
+
+#ifdef CONFIG_APP_BT_PAIRING_CONFIRM
+static void on_passkey_confirm(struct bt_conn *conn, unsigned int passkey)
+{
+	LOG_INF("pairing: code is on the display, waiting for the button");
+	ask_show(conn, PAIRING_ASK_COMPARE, passkey);
+}
+#endif
 
 static void on_cancel(struct bt_conn *conn)
 {
 	LOG_INF("pairing: cancelled");
-	pin_hide(conn);
+	ask_hide(conn);
 }
 
 /* A link whose pairing failed is closed. Clients leave it open otherwise,
@@ -109,20 +173,23 @@ static K_WORK_DELAYABLE_DEFINE(s_close_work, close_failed);
 
 static const struct bt_conn_auth_cb auth_cb = {
 	.passkey_display = on_passkey_display,
+#ifdef CONFIG_APP_BT_PAIRING_CONFIRM
+	.passkey_confirm = on_passkey_confirm,
+#endif
 	.cancel = on_cancel,
 };
 
 static void on_pairing_complete(struct bt_conn *conn, bool bonded)
 {
 	LOG_INF("pairing: complete, %s", bonded ? "bonded" : "not bonded");
-	pin_hide(conn);
+	ask_hide(conn);
 }
 
 static void on_pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 {
 	LOG_WRN("pairing: failed, reason %d (%s)", reason,
 		bt_security_err_to_str(reason));
-	pin_hide(conn);
+	ask_hide(conn);
 
 	struct bt_conn *old = failed_swap(bt_conn_ref(conn));
 
@@ -152,7 +219,7 @@ static void on_security_changed(struct bt_conn *conn, bt_security_t level,
 static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	ARG_UNUSED(reason);
-	pin_hide(conn);
+	ask_hide(conn);
 
 	/* The client was faster. Give the reference back now: while it is held
 	 * the connection cannot be reused and the board cannot advertise. */

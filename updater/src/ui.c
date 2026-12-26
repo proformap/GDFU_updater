@@ -1062,14 +1062,49 @@ void ui_redraw(void)
 	(void)k_msgq_put(&s_keys, &code, K_NO_WAIT);
 }
 
-static void draw_pin(uint32_t pin)
+/* A press that began before the code was there is not an answer to it. */
+#define PAIR_KEY_DELAY_MS 1000
+
+static int64_t s_compare_since;   /* 0: no code to compare on the screen */
+static uint32_t s_compare_digits; /* the code on the screen */
+
+static void draw_pairing(enum pairing_ask ask, uint32_t digits)
 {
 	text(0, "Bluetooth pairing");
-	textf(3, "    PIN: %03u %03u", (unsigned int)(pin / 1000),
-	      (unsigned int)(pin % 1000));
-	invert_row(3);
-	text(5, "Type it on the phone");
-	text(6, "or computer.");
+	textf(2, "   %s: %03u %03u", ask == PAIRING_ASK_PIN ? " PIN" : "Code",
+	      (unsigned int)(digits / 1000), (unsigned int)(digits % 1000));
+	invert_row(2);
+	switch (ask) {
+	case PAIRING_ASK_PIN:
+		text(4, "Type it on the phone");
+		text(5, "or computer.");
+		break;
+	case PAIRING_ASK_COMPARE:
+		text(4, "Same code on the");
+		text(5, "phone or computer?");
+		footer(ONE_BUTTON ? "hold: yes    tap: no" : "press: yes  left: no");
+		break;
+	default:
+		text(4, "Now answer on the");
+		text(5, "phone or computer.");
+		break;
+	}
+}
+
+static void pairing_key(uint16_t code)
+{
+	if (s_compare_since == 0 ||
+	    k_uptime_get() - s_compare_since < PAIR_KEY_DELAY_MS) {
+		return;
+	}
+#if ONE_BUTTON
+	bool yes = code == KEY_OK, no = code == KEY_NEXT;
+#else
+	bool yes = code == INPUT_KEY_ENTER, no = code == INPUT_KEY_LEFT;
+#endif
+	if (yes || no) {
+		pairing_answer(s_compare_digits, yes);
+	}
 }
 #endif
 
@@ -1160,13 +1195,21 @@ static void ui_thread(void *a, void *b, void *c)
 			was_busy = busy;
 		}
 #ifdef CONFIG_APP_BT_PAIRING
-		uint32_t pin;
-		bool pin_shown = pairing_pin_get(&pin);
+		uint32_t digits;
+		enum pairing_ask ask = pairing_ask_get(&digits);
 
-		if (key && (pin_shown || code == KEY_REDRAW)) {
-			key = false;   /* the PIN hides what a key would act on */
+		if (key && ask == PAIRING_ASK_COMPARE && code != KEY_REDRAW) {
+			pairing_key(code);
+			ask = pairing_ask_get(&digits);
+			key = false;
 		}
-		if (pin_shown) {
+		if (key && (ask != PAIRING_ASK_NONE || code == KEY_REDRAW)) {
+			key = false;   /* the digits hide what a key would act on */
+		}
+		if (ask != PAIRING_ASK_COMPARE) {
+			s_compare_since = 0;
+		}
+		if (ask != PAIRING_ASK_NONE) {
 			s_last_key = k_uptime_get();
 			if (s_blanked) {
 				set_blank(false);
@@ -1196,9 +1239,14 @@ static void ui_thread(void *a, void *b, void *c)
 		s_sig = 2166136261u;
 		sig_int(s_screen);
 #ifdef CONFIG_APP_BT_PAIRING
-		if (pin_shown) {
-			draw_pin(pin);
+		if (ask != PAIRING_ASK_NONE) {
+			draw_pairing(ask, digits);
 			push(true);
+			if (ask == PAIRING_ASK_COMPARE &&
+			    (s_compare_since == 0 || s_compare_digits != digits)) {
+				s_compare_since = k_uptime_get();
+				s_compare_digits = digits;
+			}
 			continue;
 		}
 #endif
