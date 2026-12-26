@@ -8,15 +8,23 @@
 
 #include <zephyr/bluetooth/gatt.h>
 
-/* Subscriptions that send a value at once. A bonded client keeps them, so an
- * open one sends right after a reconnect, just when encryption starts. The
- * ESP32-S3 controller can drop the link then (0x3d). With pairing they wait
- * for the encrypted link. */
+/* Permissions for the updater's own GATT services. With pairing, the host
+ * refuses every read, write and subscription until the link is encrypted with
+ * a key from a PIN pairing. The MCUmgr service has its own setting for the
+ * same, MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN.
+ *
+ * PAIRING_PERM_NOTIFY is for values that are only sent, never read. The host
+ * checks it before each notification, so none leaves on an open link. */
 #ifdef CONFIG_APP_BT_PAIRING
-#define PAIRING_CCC_PERM (BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_AUTHEN)
+#define PAIRING_PERM_READ   BT_GATT_PERM_READ_AUTHEN
+#define PAIRING_PERM_WRITE  BT_GATT_PERM_WRITE_AUTHEN
+#define PAIRING_PERM_NOTIFY BT_GATT_PERM_READ_AUTHEN
 #else
-#define PAIRING_CCC_PERM (BT_GATT_PERM_READ | BT_GATT_PERM_WRITE)
+#define PAIRING_PERM_READ   BT_GATT_PERM_READ
+#define PAIRING_PERM_WRITE  BT_GATT_PERM_WRITE
+#define PAIRING_PERM_NOTIFY BT_GATT_PERM_NONE
 #endif
+#define PAIRING_CCC_PERM (PAIRING_PERM_READ | PAIRING_PERM_WRITE)
 
 /* Register the pairing callbacks. Call after bt_enable(), before advertising.
  * If it fails, nobody can pair, so the protected services stay closed. */

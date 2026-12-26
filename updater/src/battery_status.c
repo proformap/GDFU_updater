@@ -103,7 +103,7 @@ BT_GATT_SERVICE_DEFINE(battery_status_svc,
 	BT_GATT_PRIMARY_SERVICE(&svc_uuid),
 	BT_GATT_CHARACTERISTIC(&batt_uuid.uuid,
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_READ, read_battery, NULL, NULL),
+			       PAIRING_PERM_READ, read_battery, NULL, NULL),
 	BT_GATT_CCC(on_ccc, PAIRING_CCC_PERM),
 );
 

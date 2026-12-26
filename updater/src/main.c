@@ -157,8 +157,11 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	LOG_INF("peer connected");
 
 	/* A peer reaching us proves the path any future update would need, so
-	 * this is where a freshly swapped image earns its confirmation. */
-	selfconfirm_peer_connected();
+	 * this is where a freshly swapped image earns its confirmation. With
+	 * pairing that path includes the PIN: see on_security_changed(). */
+	if (!IS_ENABLED(CONFIG_APP_BT_PAIRING)) {
+		selfconfirm_peer_connected();
+	}
 
 	/* A link does not inherit the advertising power. */
 	ble_tx_power_apply_conn(conn, app_config_current()->ble_tx_power);
@@ -203,6 +206,10 @@ static void on_security_changed(struct bt_conn *conn, bt_security_t level,
 	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
 		request_fast_link(conn);
 		request_fast_params(conn);
+	}
+	/* The level the protected services ask for. */
+	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L3) {
+		selfconfirm_peer_connected();
 	}
 }
 #endif

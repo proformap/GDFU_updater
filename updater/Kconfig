@@ -88,6 +88,7 @@ config APP_DISPLAY_MONO_SCALE_INIT_PRIORITY
 config APP_BT_PAIRING
 	bool "Bluetooth pairing with a PIN on the display (test)"
 	depends on BT_SMP && APP_UI
+	depends on MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN
 	help
 	  Shows a new random PIN on the display for every pairing. See
 	  pairing-test.conf, the only configuration that sets it.
