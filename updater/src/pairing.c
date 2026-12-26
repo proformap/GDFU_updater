@@ -72,6 +72,41 @@ static void on_cancel(struct bt_conn *conn)
 	pin_hide(conn);
 }
 
+/* A link whose pairing failed is closed. Clients leave it open otherwise,
+ * half a minute and longer, and this board cannot be found meanwhile.
+ *
+ * Not at once: the host calls pairing_failed() before it tells the client why
+ * pairing failed, and that message has to get out first. */
+#define CLOSE_DELAY K_MSEC(200)
+
+static struct bt_conn *s_failed;   /* holds a reference */
+
+static struct bt_conn *failed_swap(struct bt_conn *conn)
+{
+	struct bt_conn *old = NULL;
+
+	K_SPINLOCK(&s_lock) {
+		old = s_failed;
+		s_failed = conn;
+	}
+	return old;
+}
+
+static void close_failed(struct k_work *work)
+{
+	struct bt_conn *conn = failed_swap(NULL);
+
+	ARG_UNUSED(work);
+	if (conn != NULL) {
+		int rc = bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
+
+		LOG_INF("pairing: failed, closing the link rc=%d", rc);
+		bt_conn_unref(conn);
+	}
+}
+
+static K_WORK_DELAYABLE_DEFINE(s_close_work, close_failed);
+
 static const struct bt_conn_auth_cb auth_cb = {
 	.passkey_display = on_passkey_display,
 	.cancel = on_cancel,
@@ -88,6 +123,13 @@ static void on_pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 	LOG_WRN("pairing: failed, reason %d (%s)", reason,
 		bt_security_err_to_str(reason));
 	pin_hide(conn);
+
+	struct bt_conn *old = failed_swap(bt_conn_ref(conn));
+
+	if (old != NULL) {
+		bt_conn_unref(old);
+	}
+	k_work_reschedule(&s_close_work, CLOSE_DELAY);
 }
 
 static struct bt_conn_auth_info_cb auth_info_cb = {
@@ -111,6 +153,21 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	ARG_UNUSED(reason);
 	pin_hide(conn);
+
+	/* The client was faster. Give the reference back now: while it is held
+	 * the connection cannot be reused and the board cannot advertise. */
+	bool ours = false;
+
+	K_SPINLOCK(&s_lock) {
+		if (s_failed != NULL && s_failed == conn) {
+			s_failed = NULL;
+			ours = true;
+		}
+	}
+	if (ours) {
+		(void)k_work_cancel_delayable(&s_close_work);
+		bt_conn_unref(conn);
+	}
 }
 
 BT_CONN_CB_DEFINE(pairing_conn_cb) = {
