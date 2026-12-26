@@ -49,6 +49,8 @@ if(CONFIG_APP_UI)
   )
 endif()
 
+target_sources_ifdef(CONFIG_APP_BT_PAIRING app PRIVATE src/pairing.c)
+
 # Heltec T096: its ST7735 TFT, shown to ui.c as a 1-bit display.
 target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_TFT app PRIVATE src/display_mono_tft.c)
 # ThinkNode M1: its 200x200 e-paper, shown to ui.c as a scaled 128x64.

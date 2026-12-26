@@ -32,6 +32,9 @@
 #include "battery.h"
 #include "battery_status.h"
 #include "dfu_runner.h"
+#ifdef CONFIG_APP_BT_PAIRING
+#include "pairing.h"
+#endif
 
 LOG_MODULE_REGISTER(app, LOG_LEVEL_INF);
 
@@ -228,6 +231,9 @@ static int bt_ready(void)
 		return rc;
 	}
 	bt_gatt_cb_register(&gatt_callbacks);
+#ifdef CONFIG_APP_BT_PAIRING
+	(void)pairing_init();
+#endif
 	rc = adv_start_raw();
 	if (rc) {
 		/* Not fatal: auto_flash and the rest still work, and the retry

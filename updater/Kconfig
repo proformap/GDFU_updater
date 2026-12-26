@@ -85,6 +85,13 @@ config APP_DISPLAY_MONO_SCALE_INIT_PRIORITY
 	help
 	  After the panel's (DISPLAY_INIT_PRIORITY, 85), which it needs ready.
 
+config APP_BT_PAIRING
+	bool "Bluetooth pairing with a PIN on the display (test)"
+	depends on BT_SMP && APP_UI
+	help
+	  Shows a new random PIN on the display for every pairing. See
+	  pairing-test.conf, the only configuration that sets it.
+
 if APP_UI
 
 config APP_UI_BLANK_S

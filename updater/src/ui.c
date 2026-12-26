@@ -96,6 +96,9 @@
 #include "gdfu.h"
 #include "survey.h"
 #include "power_off.h"
+#ifdef CONFIG_APP_BT_PAIRING
+#include "pairing.h"
+#endif
 
 LOG_MODULE_REGISTER(ui, LOG_LEVEL_INF);
 
@@ -146,6 +149,8 @@ enum screen { S_TARGETS, S_FILES, S_CONFIRM, S_RUN, S_POWER, S_OFF };
  * keys so it is handled on this thread, between two frames, never in the
  * middle of one. */
 #define KEY_POWER_OFF 0xFFFFu
+/* ui_redraw()'s request: no key, only a frame without waiting for the tick. */
+#define KEY_REDRAW    0xFFFEu
 
 struct file_row {
 	char     name[NAME_MAX_UI];
@@ -1048,6 +1053,26 @@ void ui_power_off(void)
 	}
 }
 
+#ifdef CONFIG_APP_BT_PAIRING
+void ui_redraw(void)
+{
+	uint16_t code = KEY_REDRAW;
+
+	/* A full queue means a frame is due anyway. */
+	(void)k_msgq_put(&s_keys, &code, K_NO_WAIT);
+}
+
+static void draw_pin(uint32_t pin)
+{
+	text(0, "Bluetooth pairing");
+	textf(3, "    PIN: %03u %03u", (unsigned int)(pin / 1000),
+	      (unsigned int)(pin % 1000));
+	invert_row(3);
+	text(5, "Type it on the phone");
+	text(6, "or computer.");
+}
+#endif
+
 static void ui_thread(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -1134,6 +1159,20 @@ static void ui_thread(void *a, void *b, void *c)
 			}
 			was_busy = busy;
 		}
+#ifdef CONFIG_APP_BT_PAIRING
+		uint32_t pin;
+		bool pin_shown = pairing_pin_get(&pin);
+
+		if (key && (pin_shown || code == KEY_REDRAW)) {
+			key = false;   /* the PIN hides what a key would act on */
+		}
+		if (pin_shown) {
+			s_last_key = k_uptime_get();
+			if (s_blanked) {
+				set_blank(false);
+			}
+		}
+#endif
 		if (key) {
 			s_last_key = k_uptime_get();
 			if (s_blanked) {
@@ -1156,6 +1195,13 @@ static void ui_thread(void *a, void *b, void *c)
 		cfb_framebuffer_clear(disp, false);
 		s_sig = 2166136261u;
 		sig_int(s_screen);
+#ifdef CONFIG_APP_BT_PAIRING
+		if (pin_shown) {
+			draw_pin(pin);
+			push(true);
+			continue;
+		}
+#endif
 		switch (s_screen) {
 		case S_TARGETS: draw_targets(); break;
 		case S_FILES:   draw_files();   break;
