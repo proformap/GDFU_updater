@@ -43,6 +43,9 @@
 #include "gdfu_keys.h"
 #include "gdfu_seal.h"
 #include "power_off.h"
+#ifdef CONFIG_APP_BT_PAIRING
+#include "pairing.h"
+#endif
 
 
 LOG_MODULE_REGISTER(fsx_mgmt, LOG_LEVEL_INF);
@@ -417,6 +420,10 @@ static int fsx_caps(struct smp_streamer *ctxt)
 	       && zcbor_tstr_put_lit(zse, FSX_MGMT_APP_ID)
 	       && zcbor_tstr_put_lit(zse, "transports")
 	       && zcbor_uint32_put(zse, firmware_transports());
+#ifdef CONFIG_APP_BT_PAIRING
+	ok = ok && zcbor_tstr_put_lit(zse, "paired")
+		&& zcbor_uint32_put(zse, pairing_count());
+#endif
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
 
@@ -784,6 +791,15 @@ static int fsx_power_off(struct smp_streamer *ctxt)
 	return ok ? MGMT_ERR_EOK : MGMT_ERR_EMSGSIZE;
 }
 
+#ifdef CONFIG_APP_BT_PAIRING
+static int fsx_forget(struct smp_streamer *ctxt)
+{
+	ARG_UNUSED(ctxt);
+	pairing_forget_all();   /* logs the result */
+	return MGMT_ERR_EOK;
+}
+#endif
+
 static const struct mgmt_handler fsx_handlers[] = {
 	[FSX_MGMT_ID_LIST]        = { .mh_read = fsx_list,        .mh_write = NULL            },
 	[FSX_MGMT_ID_MKDIR]       = { .mh_read = NULL,            .mh_write = fsx_mkdir       },
@@ -795,11 +811,14 @@ static const struct mgmt_handler fsx_handlers[] = {
 	[FSX_MGMT_ID_INSPECT]     = { .mh_read = fsx_inspect,     .mh_write = NULL            },
 	[FSX_MGMT_ID_CAPS]        = { .mh_read = fsx_caps,        .mh_write = NULL            },
 	[FSX_MGMT_ID_SCAN]        = { .mh_read = NULL,            .mh_write = fsx_scan        },
-	/* FSX_MGMT_ID_SUBMIT_PIN (10) is reserved: BLE pairing is not in this build. */
+	/* FSX_MGMT_ID_SUBMIT_PIN (10) is reserved: the parent project's, for its targets. */
 	[FSX_MGMT_ID_SUBMIT_PIN]  = { .mh_read = NULL,            .mh_write = NULL            },
 	[FSX_MGMT_ID_BATTERY]     = { .mh_read = fsx_battery,     .mh_write = NULL            },
 	[FSX_MGMT_ID_POWER_OFF]   = { .mh_read = NULL,            .mh_write = fsx_power_off   },
 	[FSX_MGMT_ID_SESSION_KEY] = { .mh_read = fsx_session_key_read, .mh_write = fsx_session_key_write },
+#ifdef CONFIG_APP_BT_PAIRING
+	[FSX_MGMT_ID_FORGET]      = { .mh_read = NULL,            .mh_write = fsx_forget      },
+#endif
 };
 
 static struct mgmt_group fsx_group = {

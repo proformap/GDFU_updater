@@ -359,11 +359,11 @@ static void forget_all(struct k_work *work)
 	show_now();
 }
 
-static K_WORK_DEFINE(s_forget_work, forget_all);
+static K_WORK_DELAYABLE_DEFINE(s_forget_work, forget_all);
 
 void pairing_forget_all(void)
 {
-	k_work_submit(&s_forget_work);
+	k_work_schedule(&s_forget_work, K_MSEC(500));
 }
 
 int pairing_init(void)

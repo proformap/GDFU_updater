@@ -2,6 +2,7 @@ import { ref, computed } from "../vue.js";
 import {
   connected, refresh, uploadFiles, openConfig, autoFlash, reboot, powerOff,
   openFlash, openLogView, dfuActive, openScanner, busy, uploading,
+  pairedDevices, forgetDevices,
 } from "../store.js";
 import Icon from "./Icon.js";
 
@@ -66,6 +67,7 @@ export default {
       connected, refresh, picker, onPick, openConfig, autoFlash, reboot,
       powerOff, openFlash, openLogView, flashTitle, dfuActive, logTitle,
       openScanner, scanTitle, powerTitle, transferring,
+      pairedDevices, forgetDevices,
     };
   },
   template: /* html */ `
@@ -116,6 +118,14 @@ export default {
       <button class="icon-btn" :disabled="!connected || dfuActive || transferring"
               @click="powerOff" :title="powerTitle" aria-label="Power off">
         <Icon name="power_settings_new"/><span class="label">Power off</span>
+      </button>
+      <!-- Only with pairing. The same as "Paired devices" on the display, for
+           boards that have none. -->
+      <button v-if="connected && pairedDevices !== null" class="icon-btn"
+              :disabled="dfuActive || transferring" @click="forgetDevices"
+              :title="'Forget all paired phones and computers (' + pairedDevices + ')'"
+              aria-label="Forget devices">
+        <Icon name="trash"/><span class="label">Forget devices</span>
       </button>
 
       <span class="grow"></span>

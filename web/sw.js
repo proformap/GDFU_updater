@@ -54,8 +54,8 @@
  * worker that deleted every key it did not recognise would wipe the other
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
-const CACHE = "gdfu-updater-v14";
-const SHELL_DIGEST = "1fe5cb4110c6ec57";
+const CACHE = "gdfu-updater-v15";
+const SHELL_DIGEST = "dff507faced6052f";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,
@@ -102,6 +102,7 @@ const PRECACHE = [
   "js/lib/mcuboot-image.js",
   "js/lib/node-key.js",
   "js/lib/nordic-dfu-serial.js",
+  "js/lib/pairing.js",
   "js/lib/esptool.js",
   "js/lib/md5.js",
   "js/lib/pwa.js",
@@ -124,6 +125,7 @@ const PRECACHE = [
   "js/components/LogPane.js",
   "js/components/LogViewer.js",
   "js/components/MappingEditor.js",
+  "js/components/PairingPanel.js",
   "js/components/ProgressBar.js",
   "js/components/ScannerDialog.js",
   "js/components/ThemePicker.js",

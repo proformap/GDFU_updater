@@ -50,7 +50,8 @@ void pairing_store_load(void);
 int pairing_count(void);
 
 /* Forget them all, here only: each phone or computer has to forget the updater
- * too. Closes a paired link. Returns at once. */
+ * too. Closes a paired link. Returns at once and starts half a second later, so
+ * that the answer to whoever asked over that link still gets out. */
 void pairing_forget_all(void);
 
 enum pairing_ask {
