@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "battery_status.h"
+#include "pairing.h"
 
 LOG_MODULE_REGISTER(battery_status, LOG_LEVEL_INF);
 
@@ -103,7 +104,7 @@ BT_GATT_SERVICE_DEFINE(battery_status_svc,
 	BT_GATT_CHARACTERISTIC(&batt_uuid.uuid,
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
 			       BT_GATT_PERM_READ, read_battery, NULL, NULL),
-	BT_GATT_CCC(on_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CCC(on_ccc, PAIRING_CCC_PERM),
 );
 
 /* [0] service, [1] char decl, [2] char value — what notify targets. */

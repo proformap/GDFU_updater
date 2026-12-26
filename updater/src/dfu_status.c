@@ -33,6 +33,7 @@
 
 #include "dfu_status.h"
 #include "dfu_transport.h"   /* enum dfu_result */
+#include "pairing.h"
 
 static struct bt_uuid_128 svc_uuid = BT_UUID_INIT_128(
 	BT_UUID_128_ENCODE(0x8d53dc20, 0x1db7, 0x4cd3, 0x868b, 0x8a527460aa84));
@@ -168,7 +169,7 @@ BT_GATT_SERVICE_DEFINE(dfu_status_svc,
 	BT_GATT_CHARACTERISTIC(&status_uuid.uuid,
 			       BT_GATT_CHRC_READ | BT_GATT_CHRC_NOTIFY,
 			       BT_GATT_PERM_READ, read_status, NULL, NULL),
-	BT_GATT_CCC(on_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CCC(on_ccc, PAIRING_CCC_PERM),
 );
 
 /* [0] service, [1] char decl, [2] char value — what notify targets. */
