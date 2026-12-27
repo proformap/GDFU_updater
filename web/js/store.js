@@ -7,7 +7,7 @@
  */
 
 import { reactive, ref, computed, watch } from "./vue.js";
-import { SmpClient, SURVEY_KIND, foreignAppReason } from "./lib/smp-client.js";
+import { SmpClient, SURVEY_KIND, foreignAppReason, targetAuth } from "./lib/smp-client.js";
 import { parseNodeKey, keyFingerprint, isUsableFingerprint, nodeIdOf } from "./lib/node-key.js";
 import { KeySession } from "./lib/key-session.js";
 import {
@@ -25,7 +25,7 @@ import { inspectFirmware, isFirmwareName, transportsFromMask,
 import { isLogPath } from "./lib/log-file.js";
 import { PHASE, connectProblem, watchPin } from "./lib/pairing.js";
 import { SerialLink, webSerialAvailable } from "./lib/serial.js";
-import { idleStatus, STATE as DFU_STATE }
+import { idleStatus, STATE as DFU_STATE, RESULT as DFU_RESULT }
   from "./lib/dfu-status.js";
 
 export const smp = new SmpClient();
@@ -192,6 +192,7 @@ smp.addEventListener("disconnected", () => {
    * offers the form after a reconnect, so holding on to it gains nothing. */
   forgetNodeKey();
   keyPrompt.value = null;
+  forgetPlainRun();
   /* Stops the poll timer as well as the panel. Without this the interval
    * keeps firing against a dead link forever — harmless per tick, but it is
    * the poll that would otherwise silently keep running for the rest of the
@@ -247,6 +248,20 @@ smp.addEventListener("dfustatus", (e) => {
     keySession.supply(awaitingKey);
   }
   if (keyPrompt.value?.resume && !awaitingKey()) keyPrompt.value = null;
+
+  if (next.active) {
+    keyOffer.value = null;
+  } else if (ended) {
+    const path = plainRun;
+    plainRun = "";
+    if (path && next.result === DFU_RESULT.KEY_REQUIRED) {
+      keyOffer.value = { path, target: next.target };
+      /* Not on top of a dialog that was opened meanwhile, onEscape() counts on
+       * one at a time. The banner's button is there for that. */
+      if (!configOpen.value && !flashOpen.value && !logViewOpen.value &&
+          !scannerOpen.value && !keyPrompt.value) askForNodeKey();
+    }
+  }
 });
 
 smp.addEventListener("stream", (e) => {
@@ -594,10 +609,14 @@ export async function flashFile(fullpath) {
                `profile and flash the strongest target above min_rssi ` +
                `(one ble_firmware_mapping names, if it has rules). Progress ` +
                `appears here as it happens; the device log has the detail.`)) return;
+  forgetPlainRun();
+  /* Before the request: the first status can be here before its answer. */
+  plainRun = fullpath;
   try {
     await smp.fsxTriggerDfu(fullpath);
     log(`DFU triggered: ${fullpath}`, "ok");
   } catch (e) {
+    plainRun = "";
     log(`DFU trigger: ${e.message}`, "err");
   }
 }
@@ -622,6 +641,7 @@ export async function stopDfu() {
   try {
     const r = await smp.fsxStopDfu();
     forgetNodeKey();
+    forgetPlainRun();
     log(r?.stopped ? "stopped — counters and cooldowns cleared"
                    : "nothing was running; status cleared", "ok");
   } catch (e) {
@@ -1014,6 +1034,72 @@ export function openKeyPrompt(fullpath, addr, label, auth) {
   };
 }
 
+/* ---- Flash picked a node with a key ----
+ *
+ * Flash next to a file leaves the choice of the node to the updater, so nobody
+ * knows about a key before the node refuses. It does so before erasing
+ * anything, and the status names it. What is missing is its fingerprint, which
+ * a short scan brings; then the same form opens as from the scanner.
+ */
+
+/* The file of a run started by flashFile(), until that run ends. */
+let plainRun = "";
+/* { path, target } of a run that ended because the node needs a key. */
+export const keyOffer = ref(null);
+/* True while the updater listens for that node. */
+export const keyLooking = ref(false);
+
+const KEY_LOOK_MS = 15000;   /* as long as the updater remembers a beacon */
+const KEY_LOOK_POLL_MS = 1000;
+
+function forgetPlainRun() {
+  plainRun = "";
+  keyOffer.value = null;
+}
+
+export async function askForNodeKey() {
+  const offer = keyOffer.value;
+  if (!offer || keyLooking.value) return;
+  /* Something else came first: a new run, Stop, a lost link, the scanner. */
+  const stale = () => keyOffer.value !== offer || !connected.value ||
+                      scannerOpen.value || !!keyPrompt.value;
+  keyLooking.value = true;
+  try {
+    let row = null, problem = "";
+    const until = Date.now() + KEY_LOOK_MS;
+    while (!row && !stale()) {
+      try {
+        const r = await smp.fsxScanAll(true, SURVEY_KIND.GDFU);
+        problem = "";
+        /* The status names a target "GDFU <board> <node ID>". */
+        row = (r.entries ?? []).find((e) =>
+          offer.target.endsWith(` ${nodeIdOf(e.id)}`) && targetAuth(e)?.fingerprint) ?? null;
+      } catch (e) {
+        problem = e.message;   /* busy for a moment after a run */
+      }
+      if (row || Date.now() >= until) break;
+      await new Promise((resolve) => setTimeout(resolve, KEY_LOOK_POLL_MS));
+    }
+    /* The scanner's own polls keep its scan going; leave that one alone. */
+    if (connected.value && !scannerOpen.value && !dfuActive.value) {
+      await smp.fsxScan(false, SURVEY_KIND.GDFU).catch(() => {});
+    }
+    if (stale()) return;
+    if (!row) {
+      throw new Error(`${offer.target || "the node"} was not heard again` +
+                      `${problem ? ` (${problem})` : ""} — is it still in update mode?`);
+    }
+    const auth = targetAuth(row);
+    const blocked = keyBlocked(auth);
+    if (blocked) throw new Error(blocked);
+    openKeyPrompt(offer.path, row.id, row.name, auth);
+  } catch (e) {
+    log(`node key: ${e.message}`, "err");
+  } finally {
+    keyLooking.value = false;
+  }
+}
+
 export async function resumeWithKey() {
   try {
     const q = await smp.fsxKeyWanted();
@@ -1065,6 +1151,7 @@ export async function submitNodeKey(text) {
     throw new Error(`The update did not start: ${e.message}.`);
   }
   keyPrompt.value = null;
+  keyOffer.value = null;
   log(`DFU triggered with a key: ${p.name} -> ${nodeIdOf(p.addr)}`, "ok");
 }
 

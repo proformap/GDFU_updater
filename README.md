@@ -168,8 +168,9 @@ The scanner marks nodes with a key as **KEY**.
 The key stays in the browser. It is not stored and not sent to the updater,
 which only gets keys for one attempt.
 
-**Flash** next to a file and **Auto flash** cannot update such a node. If the
-updater picks one, the node refuses, nothing is erased, and the run ends.
+**Flash** next to a file works too: if the updater picks a node with a key, the
+node refuses, nothing is erased, and the page asks for its key. **Auto flash**
+cannot update such a node; the run ends.
 
 What the key does not do:
 

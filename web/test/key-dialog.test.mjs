@@ -65,7 +65,9 @@ const t = (name, ok, extra = "") => {
 const feed = async (state, o = {}) => {
   const b = new Uint8Array(HEADER_LEN);
   b[0] = PAYLOAD_VERSION; b[1] = state; b[3] = o.result ?? RESULT.NONE; b[4] = o.attempt ?? 1; b[5] = 5;
-  T.feed([...b]);
+  const name = new TextEncoder().encode(o.target ?? "");
+  b[7] = name.length;
+  T.feed([...b, ...name]);
   await wait();
 };
 const btn = (label, root = d) => [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === label);
@@ -136,6 +138,26 @@ keyIn().value = KEY;
 await press(btn("Copy key"));
 t("ID and key are copied", copied.join() === `${V.inputs.target_id},${KEY}`);
 t("...with a word about the clipboard", /clipboard/.test(d.querySelector("#key-overlay .warn")?.textContent ?? ""));
+
+{
+  const fill = async (value) => {
+    keyIn().focus(); keyIn().value = value;
+    keyIn().dispatchEvent(new w.Event("input", { bubbles: true })); await wait(150);
+  };
+  const send = form().querySelector('button[type="submit"]');
+  await fill("");
+  await fill(KEY.slice(0, 20));
+  t("half a key leaves the focus in the field", d.activeElement === keyIn());
+  for (let i = 21; i <= KEY.length; i++) {
+    keyIn().value = KEY.slice(0, i); keyIn().dispatchEvent(new w.Event("input", { bubbles: true }));
+  }
+  await wait(150);
+  t("typing the last digit by hand does too", d.activeElement === keyIn());
+  await fill("");
+  await fill(KEY);
+  t("a key filled in at once moves on to the button, so a phone's keyboard closes",
+    d.activeElement === send && keyIn().value === KEY && !T.calls.trigger.length);
+}
 
 await enter("FF" + KEY.slice(2));
 t("a wrong key starts nothing", !T.calls.trigger.length && !T.held() && /not the key of this node/.test(errText()), errText());
@@ -220,6 +242,86 @@ const wasOpen = !!form();
 await feed(STATE.FAILED, { result: RESULT.KEY_TIMEOUT });
 t("the form closes when the run ends without it", wasOpen && !form());
 t("still no trace of the key", !traces());
+
+/* --- Flash next to a file, and the updater picks a node with a key -------- */
+
+T.connect();
+await feed(STATE.IDLE);
+const FILE = "/lfs1/repeater_gdfu.zip", TARGET = `GDFU Solar ${V.inputs.target_id}`;
+const other = row({ id: "gdfu:0A0B0C0E", name: "GDFU Other", fp: [9, 9, 9, 9] });
+const plain = async (result = RESULT.KEY_REQUIRED) => {
+  T.calls.trigger.length = 0;
+  await T.flash(FILE);
+  await feed(STATE.SCANNING);
+  await feed(STATE.FAILED, { result, target: TARGET });
+};
+const banner = () => d.querySelector(".dfu-banner");
+{
+  T.rows = [other, row()];
+  T.calls.scanStops = 0;
+  await plain();
+  t("Flash next to a file starts a plain run", JSON.stringify(T.calls.trigger) === JSON.stringify([[FILE]]));
+  t("a node that needs a key leads to the form", !!form());
+  t("...for the node that refused, not another one in range",
+    form()?.querySelector('input[autocomplete="username"]').value === V.inputs.target_id);
+  t("...with the file that was picked", /repeater_gdfu\.zip to .*Solar/.test(form()?.textContent.replace(/\s+/g, " ")));
+  t("the scan for it is ended", T.calls.scanStops === 1);
+  t("the banner asks instead of reporting a failure",
+    banner().classList.contains("run") && /needs its key/.test(banner().textContent) && !/Failed/.test(banner().textContent));
+
+  await press(form().querySelector('button[title="Close"]') ?? d.querySelector('#key-overlay button[title="Close"]'));
+  t("closing the form shows the failure, with a way back",
+    !form() && banner().classList.contains("fail") && !!btn("Enter key…") &&
+    /before anything was erased/.test(banner().textContent) && !/under Scan/.test(banner().textContent));
+  await press(btn("Enter key…"));
+  t("...which opens the form again", !!form());
+  T.calls.trigger.length = 0;
+  await enter(KEY);
+  t("the right key starts the run for exactly this node",
+    JSON.stringify(T.calls.trigger) === JSON.stringify([[FILE, PIN, true]]) && !form() && !btn("Enter key…"));
+  await feed(STATE.SCANNING);
+  await feed(STATE.DONE, { result: RESULT.OK, target: TARGET });
+  t("...and the key is forgotten at the end", !T.held() && !traces());
+
+  await plain(RESULT.NO_TARGET);
+  t("another failure asks for no key", !form() && !btn("Enter key…"));
+
+  await feed(STATE.SCANNING);
+  await feed(STATE.FAILED, { result: RESULT.KEY_REQUIRED, target: TARGET });
+  t("a run this page did not start asks for no key", !form() && !btn("Enter key…"));
+
+  T.logView(true); await wait();
+  await plain();
+  t("no form on top of another dialog, but the button is there", !form() && !!btn("Enter key…"));
+  T.logView(false); await wait();
+
+  T.rows = [other]; T.scanError = "busy";
+  await press(btn("Enter key…"));
+  t("the page keeps listening while the node is not heard", !form() && /looking for the node/.test(banner().textContent));
+  T.scanError = ""; T.rows = [other, row()];
+  await wait(1100);
+  t("...and asks as soon as it is", !!form());
+  await press(d.querySelector('#key-overlay button[title="Close"]'));
+
+  T.rows = [row({ fp: [0, 0, 0, 0] })];
+  await press(btn("Enter key…"));
+  t("a node without a valid key opens no form, and the log says why",
+    !form() && /no valid key/.test(T.lines().at(-1)), T.lines().at(-1));
+
+  T.rows = [];
+  await plain();
+  T.drop(); await wait(1100);
+  T.rows = [row()];
+  T.connect(); await feed(STATE.FAILED, { result: RESULT.KEY_REQUIRED, target: TARGET });
+  t("a dropped link ends the search and the offer", !form() && !btn("Enter key…"));
+
+  T.rows = [];
+  await plain();
+  await press(d.querySelector(".dfu-dismiss"));
+  T.rows = [row()]; T.scan(); await wait(1100);
+  t("opening the scanner ends the search and keeps its scan", !form() && !!d.querySelector("#scanner-overlay"));
+  T.unscan(); await wait();
+}
 
 t("no console errors", errors.length === 0, errors.join(" | ").slice(0, 400));
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

@@ -29,6 +29,7 @@ export default {
     const idField = ref(null);
     const error = ref("");
     const errorBox = ref(null);
+    const sendButton = ref(null);
     const busy = ref(false);
     const copied = ref("");
 
@@ -42,6 +43,7 @@ export default {
     watch(keyPrompt, async (p) => {
       error.value = "";
       copied.value = "";
+      keyLength = 0;
       if (!p) return;
       await nextTick();
       keyField.value?.focus();
@@ -57,12 +59,32 @@ export default {
     onMounted(() => window.addEventListener("resize", keepInView));
     onUnmounted(() => window.removeEventListener("resize", keepInView));
 
+    /* Filled in by a password manager or pasted: nothing is left to type, but
+     * the field keeps the focus and a phone its keyboard. The button gets the
+     * focus instead, so Enter still sends the form. Not while typing by hand,
+     * and a moment later, because a manager may fill the user name last. */
+    let keyLength = 0;
+    function onKeyInput() {
+      const { value } = keyField.value;
+      const atOnce = value.length - keyLength > 1;
+      keyLength = value.length;
+      if (!atOnce || !/^[0-9a-f]{32}$/i.test(value.replace(/\s/g, ""))) return;
+      setTimeout(() => {
+        const at = document.activeElement;
+        if (!keyField.value?.value || busy.value) return;
+        if (at !== keyField.value && at !== idField.value) return;
+        at.blur();
+        sendButton.value?.focus({ preventScroll: true });
+      }, 100);
+    }
+
     async function submit() {
       if (busy.value) return;
       const typed = keyField.value.value;
       /* Read now: the redraw below puts this node's ID back into the field. */
       const name = idField.value.value.trim();
       keyField.value.value = "";
+      keyLength = 0;
       error.value = "";
       busy.value = true;
       try {
@@ -95,7 +117,10 @@ export default {
     const copyId = () => copy("id", nodeIdOf(keyPrompt.value.addr));
     const copyKey = () => copy("key", keyField.value.value.trim());
 
-    return { keyPrompt, nodeIdOf, keyField, idField, error, errorBox, busy, copied, close, submit, copyId, copyKey };
+    return {
+      keyPrompt, nodeIdOf, keyField, idField, error, errorBox, sendButton, busy, copied,
+      close, submit, onKeyInput, copyId, copyKey,
+    };
   },
   template: /* html */ `
     <div id="key-overlay" v-if="keyPrompt" @click.self="close">
@@ -124,7 +149,7 @@ export default {
             <div class="key-line">
               <label for="node-key-secret">Key</label>
               <input id="node-key-secret" ref="keyField" type="password" name="password"
-                     autocomplete="current-password" required
+                     autocomplete="current-password" required @input="onKeyInput"
                      autocapitalize="off" autocorrect="off" spellcheck="false">
             </div>
 
@@ -158,7 +183,7 @@ export default {
 
           <div class="cfg-foot">
             <span class="key-stay">Keep this page open until the update ends.</span>
-            <button type="submit" class="primary" :disabled="busy">
+            <button type="submit" ref="sendButton" class="primary" :disabled="busy">
               {{ busy ? "Checking…" : keyPrompt.resume ? "Continue update" : "Start update" }}
             </button>
           </div>
