@@ -251,8 +251,9 @@ export default {
       await smp.osReset();
       appLog("device rebooting into the new image", "ok");
       outcome.value =
-        `Updated to v${normalizeVersion(spare.version) ?? "?"}. The device is restarting; ` +
-        `reconnect to check it came back. It confirms itself once it does.`;
+        `v${normalizeVersion(spare.version) ?? "?"} is installed. The updater is restarting, ` +
+        `which takes about half a minute. Then press Connect. If it asks for a code, pair ` +
+        `with it: otherwise the old version comes back at the next restart.`;
     }
 
     async function updateNewest() {
