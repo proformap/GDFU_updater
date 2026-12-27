@@ -116,7 +116,8 @@ been exercised on hardware.
 ### 2. Load packages onto it
 
 1. Press **Connect** and pick the updater. It advertises as, for example,
-   `Wio Tracker L1 Updater`.
+   `Wio Tracker L1 Updater`. If it asks for a code, see
+   [Bluetooth pairing](#bluetooth-pairing).
 2. **Upload** the `.zip` packages you will flash to targets. The client
    refuses:
    - a compressed or corrupt ZIP;
@@ -176,9 +177,53 @@ What the key does not do:
   USB does not ask for the key.
 - Jamming can still interrupt an update. The node may then have no
   application until a later update succeeds.
-- The Bluetooth link to the updater is not encrypted. Someone nearby who
-  records it during an update can disturb or replace that one update. They do
-  not learn the node's key.
+- Without [Bluetooth pairing](#bluetooth-pairing), the link to the updater is
+  not encrypted. Someone nearby who records it during an update can disturb or
+  replace that one update. They do not learn the node's key.
+
+### Bluetooth pairing
+
+**On for the ESP32-S3 boards since v1.5.** The nRF52840 boards
+(RAK4631, Heltec T096, Wio Tracker L1, XIAO nRF52840, ThinkNode M1) do not have
+it yet, because they would forget every device at each restart.
+
+Updaters without pairing connect as before. Anyone nearby can then connect to
+them or listen in, and the web client marks them **Not protected**.
+
+With pairing, only paired phones and computers can use the updater, and the
+link is encrypted. Each one is paired once:
+
+1. Press **Connect** and pick the updater.
+2. The updater and your phone or computer show the same six digits. Confirm in
+   the window that opens, and hold the updater's button (tap it for no). If the
+   window asks for the digits instead, type them in.
+3. The code is good for one try and about 30 seconds.
+
+**Boards without a display** (XIAO ESP32S3, Wireless Stick Lite V3) show the
+code over USB, and you type it in: connect the updater to the computer, open **Where
+do I find it?** on the page and press **Show the code from USB**, then press
+**Connect**. A serial monitor at 115200 baud works too.
+
+| Problem | What to do |
+|---|---|
+| Wrong code, or the window was cancelled | Press **Connect** again. There is a new code. |
+| Refused without a window | The updater no longer knows this device. Forget the updater in the Bluetooth settings of your phone or computer, then connect again. |
+| A phone or computer should lose access | **Forget devices** on the page, or **Paired devices** on the updater's display. This forgets all of them. |
+
+The updater remembers up to four devices; a fifth replaces the oldest.
+
+**Updating from v1.4 or older over Bluetooth:** pair right after the update.
+The new firmware is kept only once a paired device has connected; until then
+the next restart brings the old one back. Have a USB cable ready for a board
+without a display.
+
+What pairing does not do: someone who has the updater in hand and a USB cable
+can read the stored Bluetooth keys, or install other firmware.
+
+Tried with a Heltec V3 only, in Brave on a Mac and in Bluefy on an iPhone. The
+settings are in `updater/socs/esp32s3_procpu.conf`. For a test build of an
+nRF52840 board with pairing, use `pairing-test.conf`, and for the RAK4631 and
+Heltec T096 also `pairing-small.conf`.
 
 ### 4. When something goes wrong
 

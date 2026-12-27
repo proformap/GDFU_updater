@@ -12,10 +12,12 @@ extern "C" {
  * confirmed.
  */
 
-/** Advertising has started. Arms the fallback grace period. */
+/** Advertising has started. Arms the fallback grace period; with pairing there
+ * is none. */
 void selfconfirm_ble_ready(void);
 
-/** A peer connected — the recovery path is proven. Confirms immediately. */
+/** A peer connected — the recovery path is proven. Confirms immediately. With
+ * pairing, call it once the link is authenticated. */
 void selfconfirm_peer_connected(void);
 
 #ifdef __cplusplus

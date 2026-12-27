@@ -49,6 +49,23 @@ if(CONFIG_APP_UI)
   )
 endif()
 
+target_sources_ifdef(CONFIG_APP_BT_PAIRING app PRIVATE src/pairing.c)
+
+# The ESP32-S3 Bluetooth driver (hal_espressif, esp32c3/bt.c) sets up the
+# controller functions for encryption and others only if these names are
+# defined. Zephyr has renamed them, so 4.4.0 to 4.4.2 skip that without a
+# word, and bonded clients cannot reconnect (0x3d). Zephyr main has the new
+# names since zephyrproject-rtos/zephyr#109304. Remove this with that update.
+if(CONFIG_APP_BT_PAIRING AND CONFIG_SOC_SERIES_ESP32S3)
+  zephyr_compile_definitions(
+    CONFIG_BT_CTRL_BLE_ADV=1
+    CONFIG_BT_CTRL_BLE_SCAN=1
+    CONFIG_BT_CTRL_DTM_ENABLE=1
+    CONFIG_BT_CTRL_BLE_MASTER=1
+    CONFIG_BT_CTRL_BLE_SECURITY_ENABLE=1
+  )
+endif()
+
 # Heltec T096: its ST7735 TFT, shown to ui.c as a 1-bit display.
 target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_TFT app PRIVATE src/display_mono_tft.c)
 # ThinkNode M1: its 200x200 e-paper, shown to ui.c as a scaled 128x64.

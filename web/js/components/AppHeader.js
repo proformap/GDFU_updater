@@ -1,6 +1,6 @@
 import {
   connected, connecting, deviceName, connect, disconnect, bluetoothAvailable,
-  updateReady, reloadForUpdate, installReady, installApp,
+  updateReady, reloadForUpdate, installReady, installApp, pairedDevices,
 } from "../store.js";
 import ThemePicker from "./ThemePicker.js";
 import Icon from "./Icon.js";
@@ -12,7 +12,7 @@ export default {
   setup() {
     return {
       connected, connecting, deviceName, bluetoothAvailable,
-      updateReady, reloadForUpdate, installReady, installApp,
+      updateReady, reloadForUpdate, installReady, installApp, pairedDevices,
       /* One handler, because there is one button. Whichever it is, it is
        * never both — `connected` decides, and connect() refuses a second
        * press while the first is still in flight. */
@@ -41,6 +41,11 @@ export default {
         <Icon class="dot-icon" :size="16"
               :name="connected ? 'bluetooth_connected' : 'bluetooth_disabled'"/>
         {{ connected ? deviceName : "not connected" }}
+      </span>
+      <!-- Only the open link is marked. A protected one is how it should be. -->
+      <span class="open-link" v-if="connected && pairedDevices === null"
+            title="This updater's firmware has no Bluetooth pairing. Anyone nearby can connect to it or listen in.">
+        Not protected
       </span>
       <!-- Beside the device name, because that is what it describes: the
            updater's own cell, not the target's. It renders nothing at all

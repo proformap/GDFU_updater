@@ -55,6 +55,7 @@
 #include <string.h>
 
 #include "log_stream.h"
+#include "pairing.h"
 
 /* Not LOG_MODULE_REGISTER: this file must not log through the backend it
  * implements. Anything it emitted while draining would re-enter the ring and
@@ -110,8 +111,8 @@ BT_GATT_SERVICE_DEFINE(log_stream_svc,
 	BT_GATT_PRIMARY_SERVICE(&svc_uuid),
 	BT_GATT_CHARACTERISTIC(&log_uuid.uuid,
 			       BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_NONE, NULL, NULL, NULL),
-	BT_GATT_CCC(on_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+			       PAIRING_PERM_NOTIFY, NULL, NULL, NULL),
+	BT_GATT_CCC(on_ccc, PAIRING_CCC_PERM),
 );
 
 /* [0] service, [1] char decl, [2] char value — what notify targets. */

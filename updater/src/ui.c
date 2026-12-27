@@ -22,6 +22,10 @@
  * row is still down. The row is last so a tap-tap-hold meant for a target
  * can at worst reach POWER, which still asks.
  *
+ * With Bluetooth pairing (pairing.h) there is a "Paired devices" row before
+ * it, whose screen, FORGET, forgets them all. It asks in the same way. The
+ * digits of a pairing are drawn over whatever screen is up.
+ *
  * **Nothing here is a second implementation of anything.** Targets come from
  * survey_get() — the rows the browser's scanner shows, ID already a pin —
  * a run is dfu_runner_start() with that pin, and progress is the dfu_status
@@ -96,6 +100,9 @@
 #include "gdfu.h"
 #include "survey.h"
 #include "power_off.h"
+#ifdef CONFIG_APP_BT_PAIRING
+#include "pairing.h"
+#endif
 
 LOG_MODULE_REGISTER(ui, LOG_LEVEL_INF);
 
@@ -137,15 +144,19 @@ BUILD_ASSERT(DT_PROP_LEN(LONGPRESS_NODE, input_codes) == 1 &&
 enum { CONFIRM_CANCEL, CONFIRM_START, CONFIRM_ROWS };
 #endif
 
-enum screen { S_TARGETS, S_FILES, S_CONFIRM, S_RUN, S_POWER, S_OFF };
+enum screen { S_TARGETS, S_FILES, S_CONFIRM, S_RUN, S_POWER, S_OFF, S_FORGET };
 
 /* TARGETS ends with a "Power off" row where the build can power off. */
 #define POWER_ROW IS_ENABLED(CONFIG_POWEROFF)
+/* Before it, with pairing: "Paired devices", which leads to FORGET. */
+#define PAIRED_ROW IS_ENABLED(CONFIG_APP_BT_PAIRING)
 
 /* Not an input code: ui_power_off()'s request, through the same queue as the
  * keys so it is handled on this thread, between two frames, never in the
  * middle of one. */
 #define KEY_POWER_OFF 0xFFFFu
+/* ui_redraw()'s request: no key, only a frame without waiting for the tick. */
+#define KEY_REDRAW    0xFFFEu
 
 struct file_row {
 	char     name[NAME_MAX_UI];
@@ -446,15 +457,41 @@ static void load_files(void)
 
 /* ---- Screens ----------------------------------------------------------- */
 
-/* TARGETS' rows: the targets, then "Power off". */
+/* TARGETS' rows: the targets, then "Paired devices", then "Power off". */
 static size_t target_rows(void)
 {
-	return s_ntargets + (POWER_ROW ? 1 : 0);
+	return s_ntargets + (PAIRED_ROW ? 1 : 0) + (POWER_ROW ? 1 : 0);
 }
 
-static bool on_power_row(void)
+static bool is_paired_row(int row)
 {
-	return POWER_ROW && s_sel == (int)s_ntargets;
+	return PAIRED_ROW && row == (int)s_ntargets;
+}
+
+static bool is_power_row(int row)
+{
+	return POWER_ROW && row == (int)s_ntargets + (PAIRED_ROW ? 1 : 0);
+}
+
+/* The text of a row after the targets, and the footer that goes with it. */
+static void draw_extra_row(int at, int row)
+{
+#ifdef CONFIG_APP_BT_PAIRING
+	if (is_paired_row(row)) {
+		textf(at, " Paired devices: %d", pairing_count());
+		return;
+	}
+#endif
+	text(at, " Power off");
+}
+
+static void extra_footer(void)
+{
+	if (is_paired_row(s_sel)) {
+		footer(ONE_BUTTON ? "hold: forget them" : ">forget them");
+	} else {
+		footer(ONE_BUTTON ? "hold: power off" : ">power off");
+	}
 }
 
 static void draw_targets(void)
@@ -480,12 +517,16 @@ static void draw_targets(void)
 			text(3, "beacons...");
 			text(4, "Target: 'start ota'");
 		}
-		if (POWER_ROW) {
-			/* The only row: the cursor is on it, as FILES' Back. */
-			s_sel = s_top = 0;
-			text(6, " Power off");
-			invert_row(6);
-			footer(ONE_BUTTON ? "hold: power off" : ">power off");
+		int n = (int)target_rows();
+
+		if (n > 0) {
+			/* Only the rows after the targets, at the bottom. */
+			list_clamp(n);
+			for (int i = 0; i < n; i++) {
+				draw_extra_row(LIST_ROWS + 1 - n + i, i);
+			}
+			invert_row(LIST_ROWS + 1 - n + s_sel);
+			extra_footer();
 			return;
 		}
 		footer(ONE_BUTTON ? "tap=next hold=select" : "");
@@ -495,8 +536,8 @@ static void draw_targets(void)
 	for (int i = 0; i < LIST_ROWS && s_top + i < (int)target_rows(); i++) {
 		int row = s_top + i;
 
-		if (row == (int)s_ntargets) {
-			text(1 + i, " Power off");
+		if (row >= (int)s_ntargets) {
+			draw_extra_row(1 + i, row);
 		} else {
 			const struct survey_row *r = &s_targets[row];
 
@@ -507,8 +548,8 @@ static void draw_targets(void)
 			invert_row(1 + i);
 		}
 	}
-	if (on_power_row()) {
-		footer(ONE_BUTTON ? "hold: power off" : ">power off");
+	if (s_sel >= (int)s_ntargets) {
+		extra_footer();
 		return;
 	}
 	const struct survey_row *r = &s_targets[s_sel];
@@ -638,6 +679,26 @@ static void draw_power(void)
 	footer("<cancel");
 #endif
 }
+
+#ifdef CONFIG_APP_BT_PAIRING
+static void draw_forget(void)
+{
+	text(0, "Forget all devices?");
+	textf(1, "Paired: %d", pairing_count());
+	text(2, "Then forget the");
+	text(3, "updater there too.");
+#if ONE_BUTTON
+	s_sel = CLAMP(s_sel, 0, CONFIRM_ROWS - 1);
+	text(5, " Cancel");
+	text(6, " Forget all");
+	invert_row(s_sel == CONFIRM_START ? 6 : 5);
+	footer("tap=next hold=select");
+#else
+	text(6, "Press: forget all");
+	footer("<cancel");
+#endif
+}
+#endif
 
 static void draw_off(void)
 {
@@ -774,6 +835,17 @@ static void start_power_off(void)
 	enter_screen(S_OFF);
 }
 
+#ifdef CONFIG_APP_BT_PAIRING
+/* FORGET's "yes". */
+static void forget_devices(void)
+{
+	LOG_INF("forgetting all paired devices, chosen on the display");
+	pairing_forget_all();
+	enter_screen(S_TARGETS);
+	note("All forgotten");
+}
+#endif
+
 /* Two presses within STOP_ARM_MS: the first arms, the second stops. */
 static void stop_press(void)
 {
@@ -795,7 +867,8 @@ static void on_key_one(uint16_t code, const struct dfu_status_view *v)
 	int n = s_screen == S_TARGETS ? (int)target_rows()
 	      : s_screen == S_FILES   ? (int)file_rows()
 	      : s_screen == S_CONFIRM ? CONFIRM_ROWS
-	      : s_screen == S_POWER   ? CONFIRM_ROWS : 0;
+	      : s_screen == S_POWER   ? CONFIRM_ROWS
+	      : s_screen == S_FORGET  ? CONFIRM_ROWS : 0;
 
 	if (s_screen == S_OFF) {
 		return;   /* on its way; nothing left to choose */
@@ -816,7 +889,9 @@ static void on_key_one(uint16_t code, const struct dfu_status_view *v)
 	}
 	switch (s_screen) {
 	case S_TARGETS:
-		if (on_power_row()) {
+		if (is_paired_row(s_sel)) {
+			enter_screen(S_FORGET);
+		} else if (is_power_row(s_sel)) {
 			enter_screen(S_POWER);
 		} else if (s_ntargets > 0) {
 			s_target = s_targets[CLAMP(s_sel, 0, (int)s_ntargets - 1)];
@@ -855,6 +930,15 @@ static void on_key_one(uint16_t code, const struct dfu_status_view *v)
 			enter_screen(S_TARGETS);
 		}
 		break;
+	case S_FORGET:
+#ifdef CONFIG_APP_BT_PAIRING
+		if (s_sel == CONFIRM_START) {
+			forget_devices();
+			break;
+		}
+#endif
+		enter_screen(S_TARGETS);
+		break;
 	case S_OFF:
 		break;
 	}
@@ -888,7 +972,9 @@ static void on_key(uint16_t code, const struct dfu_status_view *v)
 
 	switch (s_screen) {
 	case S_TARGETS:
-		if (fwd && on_power_row()) {
+		if (fwd && is_paired_row(s_sel)) {
+			enter_screen(S_FORGET);
+		} else if (fwd && is_power_row(s_sel)) {
 			enter_screen(S_POWER);
 		} else if (fwd && s_ntargets > 0) {
 			s_target = s_targets[s_sel];
@@ -929,6 +1015,17 @@ static void on_key(uint16_t code, const struct dfu_status_view *v)
 		if (code == INPUT_KEY_ENTER) {
 			start_power_off();
 		} else if (back) {
+			enter_screen(S_TARGETS);
+		}
+		break;
+	case S_FORGET:
+#ifdef CONFIG_APP_BT_PAIRING
+		if (code == INPUT_KEY_ENTER) {
+			forget_devices();
+			break;
+		}
+#endif
+		if (back) {
 			enter_screen(S_TARGETS);
 		}
 		break;
@@ -1048,6 +1145,61 @@ void ui_power_off(void)
 	}
 }
 
+#ifdef CONFIG_APP_BT_PAIRING
+void ui_redraw(void)
+{
+	uint16_t code = KEY_REDRAW;
+
+	/* A full queue means a frame is due anyway. */
+	(void)k_msgq_put(&s_keys, &code, K_NO_WAIT);
+}
+
+/* A press that began before the code was there is not an answer to it. */
+#define PAIR_KEY_DELAY_MS 1000
+
+static int64_t s_compare_since;   /* 0: no code to compare on the screen */
+static uint32_t s_compare_digits; /* the code on the screen */
+
+static void draw_pairing(enum pairing_ask ask, uint32_t digits)
+{
+	text(0, "Bluetooth pairing");
+	textf(2, "   %s: %03u %03u", ask == PAIRING_ASK_PIN ? " PIN" : "Code",
+	      (unsigned int)(digits / 1000), (unsigned int)(digits % 1000));
+	invert_row(2);
+	switch (ask) {
+	case PAIRING_ASK_PIN:
+		text(4, "Type it on the phone");
+		text(5, "or computer.");
+		break;
+	case PAIRING_ASK_COMPARE:
+		text(4, "Same code on the");
+		text(5, "phone or computer?");
+		footer(ONE_BUTTON ? "hold: yes    tap: no" : "press: yes  left: no");
+		break;
+	default:
+		text(4, "Now answer on the");
+		text(5, "phone or computer.");
+		break;
+	}
+}
+
+static void pairing_key(uint16_t code)
+{
+	if (s_compare_since == 0 ||
+	    k_uptime_get() - s_compare_since < PAIR_KEY_DELAY_MS) {
+		return;
+	}
+#if ONE_BUTTON
+	bool yes = code == KEY_OK, no = code == KEY_NEXT;
+#else
+	bool yes = code == INPUT_KEY_ENTER, no = code == INPUT_KEY_LEFT;
+#endif
+	if (yes || no) {
+		pairing_answer(s_compare_digits, yes);
+	}
+}
+#endif
+
 static void ui_thread(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -1134,6 +1286,28 @@ static void ui_thread(void *a, void *b, void *c)
 			}
 			was_busy = busy;
 		}
+#ifdef CONFIG_APP_BT_PAIRING
+		uint32_t digits;
+		enum pairing_ask ask = pairing_ask_get(&digits);
+
+		if (key && ask == PAIRING_ASK_COMPARE && code != KEY_REDRAW) {
+			pairing_key(code);
+			ask = pairing_ask_get(&digits);
+			key = false;
+		}
+		if (key && (ask != PAIRING_ASK_NONE || code == KEY_REDRAW)) {
+			key = false;   /* the digits hide what a key would act on */
+		}
+		if (ask != PAIRING_ASK_COMPARE) {
+			s_compare_since = 0;
+		}
+		if (ask != PAIRING_ASK_NONE) {
+			s_last_key = k_uptime_get();
+			if (s_blanked) {
+				set_blank(false);
+			}
+		}
+#endif
 		if (key) {
 			s_last_key = k_uptime_get();
 			if (s_blanked) {
@@ -1156,6 +1330,18 @@ static void ui_thread(void *a, void *b, void *c)
 		cfb_framebuffer_clear(disp, false);
 		s_sig = 2166136261u;
 		sig_int(s_screen);
+#ifdef CONFIG_APP_BT_PAIRING
+		if (ask != PAIRING_ASK_NONE) {
+			draw_pairing(ask, digits);
+			push(true);
+			if (ask == PAIRING_ASK_COMPARE &&
+			    (s_compare_since == 0 || s_compare_digits != digits)) {
+				s_compare_since = k_uptime_get();
+				s_compare_digits = digits;
+			}
+			continue;
+		}
+#endif
 		switch (s_screen) {
 		case S_TARGETS: draw_targets(); break;
 		case S_FILES:   draw_files();   break;
@@ -1163,6 +1349,11 @@ static void ui_thread(void *a, void *b, void *c)
 		case S_RUN:     draw_run(&v);   break;
 		case S_POWER:   draw_power();   break;
 		case S_OFF:     draw_off();     break;
+		case S_FORGET:
+#ifdef CONFIG_APP_BT_PAIRING
+			draw_forget();
+#endif
+			break;
 		}
 		push(key);
 	}

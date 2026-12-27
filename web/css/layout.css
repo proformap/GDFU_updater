@@ -290,6 +290,25 @@ td.actions button:has(.icon),
   .dfu-subject { display: none; }
 }
 
+/* --- pairing ---------------------------------------------------- */
+.pair-panel {
+  padding: 10px 14px; border-bottom: 1px solid var(--line);
+  font-size: 13px; line-height: 1.45;
+}
+.pair-panel.fail { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); }
+.pair-panel p { margin: 6px 0 0; max-width: 70ch; }
+.pair-panel summary { cursor: pointer; color: var(--muted); }
+.pair-panel > div + details { margin-top: 8px; }
+.pair-head { display: flex; align-items: center; gap: 10px; }
+.pair-head .grow { flex: 1; }
+.pair-usb { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.pair-pin { font-family: var(--mono); font-size: 22px; letter-spacing: 0.12em; }
+.pair-error { color: var(--danger); }
+header .open-link {
+  font-size: 11px; padding: 1px 7px; border-radius: 9px; white-space: nowrap;
+  color: var(--warn); border: 1px solid var(--warn);
+}
+
 /* --- listing table ---------------------------------------------
  *
  * Every rule below is scoped to .file-table, and that is not tidiness.

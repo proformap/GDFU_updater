@@ -85,6 +85,57 @@ config APP_DISPLAY_MONO_SCALE_INIT_PRIORITY
 	help
 	  After the panel's (DISPLAY_INIT_PRIORITY, 85), which it needs ready.
 
+# From the devicetree: "depends on UART_CONSOLE" makes a dependency loop with
+# the NVS that APP_BT_PAIRING_STORE selects.
+APP_DT_CONSOLE := zephyr,console
+
+config APP_BT_PAIRING
+	bool "Bluetooth pairing with a code"
+	depends on BT_SMP
+	depends on APP_UI || $(dt_chosen_enabled,$(APP_DT_CONSOLE))
+	depends on MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN
+	help
+	  Makes a new random PIN for every pairing and shows it on the display,
+	  or on the USB console if the board has none. On for the ESP32-S3
+	  boards (socs/esp32s3_procpu.conf). pairing-test.conf sets it for a
+	  test build of the others.
+
+config APP_BT_PAIRING_USB_PIN
+	def_bool y
+	depends on APP_BT_PAIRING && !APP_UI
+	help
+	  No display: the PIN goes to the USB console, so pairing needs a
+	  computer and a cable, once per phone or computer. Chosen over a fixed
+	  PIN: whoever records one pairing can work out a fixed PIN and use it
+	  later. The PIN does not go through the log, which is kept in /lfs1
+	  and sent over Bluetooth.
+
+config APP_BT_PAIRING_CONFIRM
+	bool "Compare a code and confirm it on the board instead of typing a PIN"
+	depends on APP_BT_PAIRING && APP_UI
+	default y if SOC_SERIES_ESP32S3
+	help
+	  The display and the phone or computer show the same six digits, and
+	  both have to say yes: here a long press of the button, or a press of
+	  the joystick. Nobody can pair without touching the board. A client
+	  that can only type digits still gets the PIN.
+
+config APP_BT_PAIRING_STORE
+	bool "Remember paired devices after a restart"
+	depends on APP_BT_PAIRING && SETTINGS && FLASH_PAGE_LAYOUT
+	depends on $(dt_nodelabel_enabled,storage_partition)
+	default y
+	select NVS
+	select BT_SETTINGS
+	help
+	  Keeps the Bluetooth keys in the storage_partition, which only the
+	  ESP32-S3 boards have so far. Not in /lfs1: clients can read and
+	  delete the files there. The keys are not encrypted, so someone who
+	  has the board and a USB cable can read them.
+
+	  Without it, a restart forgets every device, and each phone or
+	  computer has to forget the updater too before it can pair again.
+
 if APP_UI
 
 config APP_UI_BLANK_S

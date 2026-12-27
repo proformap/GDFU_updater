@@ -505,6 +505,9 @@ jobs:
           grep -q '^CONFIG_APP_GDFU=y' "$CFG" || {
             echo "::error::CONFIG_APP_GDFU is not set — this board's GDFU transport is missing"
             exit 1; }
+          grep -q '^CONFIG_APP_BT_PAIRING_STORE=y' "$CFG" || {
+            echo "::error::CONFIG_APP_BT_PAIRING_STORE is not set — anyone nearby could use this updater"
+            exit 1; }
 
       - name: Stage release artifacts
         run: |

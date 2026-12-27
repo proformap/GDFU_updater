@@ -16,13 +16,14 @@ import FlashDialog  from "./components/FlashDialog.js";
 import LogViewer    from "./components/LogViewer.js";
 import ScannerDialog from "./components/ScannerDialog.js";
 import KeyDialog    from "./components/KeyDialog.js";
+import PairingPanel from "./components/PairingPanel.js";
 
 export default {
   name: "App",
   components: {
     AppHeader, ProgressBar, FileToolbar, DfuStatus, FileListing,
     LogPane, DropOverlay, ConfigDialog, FlashDialog, LogViewer, ScannerDialog,
-    KeyDialog,
+    KeyDialog, PairingPanel,
   },
   setup() {
     onMounted(() => {
@@ -46,6 +47,7 @@ export default {
     <!-- Directly under the toolbar: the DFU it reports is the thing the
          toolbar's Auto flash / flash-a-zip actions started. -->
     <DfuStatus />
+    <PairingPanel />
     <FileListing />
     <footer>
       <span>{{ fsInfo }}</span>
