@@ -183,7 +183,7 @@ What the key does not do:
 
 ### Bluetooth pairing
 
-**On for the ESP32-S3 boards, in versions after v1.4.** The nRF52840 boards
+**On for the ESP32-S3 boards since v1.5.** The nRF52840 boards
 (RAK4631, Heltec T096, Wio Tracker L1, XIAO nRF52840, ThinkNode M1) do not have
 it yet, because they would forget every device at each restart.
 
