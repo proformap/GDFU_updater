@@ -242,6 +242,31 @@ t("a failure keeps the percentage it reached",
   d.querySelector(".dfu-bar .fill")?.style.width === "30%",
   d.querySelector(".dfu-bar .fill")?.style.width);
 
+/* --- the same result on the next connect --------------------------------- */
+{
+  const drop = async () => { w.__dfuTest.drop(); await wait(60); };
+  const lines = () => w.__dfuTest.peek().lines.filter((l) => /^DFU (succeeded|failed)/.test(l)).length;
+  const failed = { state: STATE.FAILED, result: RESULT.NO_TARGET, attempt: 5, retries: 5, elapsedMs: 60000, percent: 30 };
+  const done = { state: STATE.DONE, result: RESULT.OK, percent: 100, sent: 9, total: 9, elapsedMs: 83123, target: "T" };
+
+  await drop(); await feed(failed);
+  t("a failure is shown again until it is dismissed", !!banner());
+  click(banner().querySelector(".dfu-dismiss")); await wait(60);
+  await drop(); await feed(failed);
+  t("...and not after that", !banner());
+
+  await drop(); await feed(done);
+  t("a success nobody here has seen is shown on connect", /Complete/.test(text()));
+  const n = lines();
+  await drop(); await feed(done);
+  t("...once: not on the next connect", !banner());
+  t("...nor in the page log", lines() === n);
+  await drop(); await feed({ ...done, elapsedMs: 83124 });
+  t("another run's success is shown", /Complete/.test(text()));
+  await feed({ state: STATE.UPLOADING, percent: 10, sent: 1, total: 9 }); await feed({ ...done, elapsedMs: 83124 });
+  t("a run watched to its end is always shown", /Complete/.test(text()));
+}
+
 /* --- it is not dismissible while working -------------------------------- */
 
 await feed({ state: STATE.UPLOADING, percent: 10, sent: 1, total: 100, attempt: 1, retries: 5 });

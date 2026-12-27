@@ -27,6 +27,7 @@ window.__dfuTest = {
   feed(bytes) {
     smp._emitDfuStatus(new DataView(new Uint8Array(bytes).buffer));
   },
+  drop: () => smp.dispatchEvent(new CustomEvent("disconnected")),
   peek: () => ({
     state: dfuStatus.value.state,
     rate: dfuRate.value,

@@ -54,8 +54,8 @@
  * worker that deleted every key it did not recognise would wipe the other
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
-const CACHE = "gdfu-updater-v19";
-const SHELL_DIGEST = "e8aa39f924ac1f3c";
+const CACHE = "gdfu-updater-v20";
+const SHELL_DIGEST = "8956af430ba91a00";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,
@@ -107,6 +107,7 @@ const PRECACHE = [
   "js/lib/md5.js",
   "js/lib/pwa.js",
   "js/lib/serial.js",
+  "js/lib/seen-result.js",
   "js/lib/smp-client.js",
   "js/lib/theme.js",
   "js/lib/usb-flashers.js",
