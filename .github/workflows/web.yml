@@ -198,6 +198,11 @@ jobs:
       - name: Node key checks
         run: node web/test/node-key.test.mjs
 
+      # The updater's own image over Bluetooth, and the smaller pieces an
+      # iPhone needs.
+      - name: Image upload tests
+        run: node web/test/image-upload.test.mjs
+
       - name: Nordic serial DFU tests
         run: node web/test/nordic-dfu-serial.test.mjs
 

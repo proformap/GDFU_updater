@@ -197,7 +197,7 @@ for (const [file, what] of [
     /deviceTransports/.test(listing));
   /* Disabled, not hidden: an absent button is indistinguishable from a bug. */
   t("an unusable flash button is rendered disabled rather than omitted",
-    /:disabled="!row\.canFlash"/.test(listing));
+    /:disabled="!row\.canFlash \|\| dfuActive"/.test(listing));
   t("and carries the reason in its tooltip", /whyBlocked/.test(listing));
 
   t("the store's flash entry point is not named for one container",

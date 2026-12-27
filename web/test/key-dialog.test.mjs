@@ -312,6 +312,35 @@ T.calls.trigger.length = 0;
   t("still no trace of the key", !traces());
 }
 
+/* --- what a run locks ---------------------------------------------------- */
+{
+  const tool = (label) => [...d.querySelectorAll(".toolbar button")].find((b) => b.getAttribute("aria-label") === label);
+  const row = (start) => [...d.querySelectorAll(".file-table button")]
+    .find((b) => (b.getAttribute("aria-label") ?? b.textContent).trim().startsWith(start));
+  const off = (list) => list.filter(([, b]) => b.disabled).map(([n]) => n).join(",");
+  const all = () => [
+    ...["Update updater", "Refresh", "Upload", "Config", "Device log", "Scan", "Reboot", "Power off", "Auto flash"]
+      .map((n) => [n, tool(n)]),
+    ...["Flash", "Check", "Rename", "Delete"].map((n) => [n, row(n)])];
+
+  await feed(STATE.IDLE);
+  t("nothing is locked without a run", off(all()) === "", off(all()));
+  await feed(STATE.SCANNING);
+  t("while the updater only searches, restarting and file work stay possible",
+    off(all()) === "Scan,Power off,Auto flash,Flash,Check", off(all()));
+  for (const s of [STATE.UPLOADING, STATE.COOLDOWN, STATE.AWAITING_KEY]) {
+    await feed(s);
+    t(`state ${s}: everything that could break the node's update is locked`,
+      off(all()) === "Update updater,Upload,Reboot,Scan,Power off,Auto flash,Flash,Check,Rename,Delete"
+        .split(",").sort((a, b) => all().findIndex(([n]) => n === a) - all().findIndex(([n]) => n === b)).join(","),
+      off(all()));
+  }
+  t("...and says why", /node is being updated/.test(tool("Reboot").title) &&
+    /node is being updated/.test(tool("Update updater").title));
+  await feed(STATE.DONE, { result: RESULT.OK });
+  t("all of it is back after the run", off(all()) === "", off(all()));
+}
+
 t("no console errors", errors.length === 0, errors.join(" | ").slice(0, 400));
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");
 process.exit(bad ? 1 : 0);

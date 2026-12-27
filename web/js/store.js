@@ -155,6 +155,15 @@ export const dfuStatus = ref(idleStatus());
 /* True while the device is actually working. DONE and FAILED are sticky, so
  * this is not "state !== IDLE". */
 export const dfuActive = computed(() => dfuStatus.value.active);
+/* A node may be half-written: the run is past its search. With auto_flash the
+ * updater can search for hours, and that alone must not lock the page. */
+export const nodeBusy = computed(() =>
+  dfuActive.value && dfuStatus.value.state !== DFU_STATE.SCANNING);
+export const NODE_BUSY = "Not while a node is being updated. Let it finish, or stop it first.";
+function refuseNodeBusy(what) {
+  if (nodeBusy.value) log(`${what}: ${NODE_BUSY}`, "warn");
+  return nodeBusy.value;
+}
 /* Bytes/s, derived here rather than on the device: the firmware would have to
  * carry a second clock to report it, and the client already sees every sample. */
 export const dfuRate = ref(0);
@@ -510,6 +519,7 @@ async function updateFsInfo(p) {
 /* ---- file operations -------------------------------------------------- */
 
 export async function rename(fullpath) {
+  if (refuseNodeBusy("rename")) return;
   const oldName = fullpath.split("/").pop();
   const nn = prompt(`Rename "${oldName}" to:`, oldName);
   if (!nn || nn === oldName) return;
@@ -522,6 +532,7 @@ export async function rename(fullpath) {
 }
 
 export async function remove(fullpath, isDir) {
+  if (refuseNodeBusy("delete")) return;
   if (!confirm(`Delete "${fullpath}"${isDir ? " and everything inside?" : "?"}`)) return;
   try {
     /* fsxRmdir routes to fs_unlink for plain files (recursive=false) or
@@ -844,13 +855,11 @@ export function openLogView(path = "", live = false) {
  * reply first and reset 250 ms later, so the response arrives before the link
  * drops. Losing the link is the expected outcome, not an error. */
 export async function reboot() {
-  /* The banner knows whether a transfer is running, so the warning can name
-   * the actual situation instead of leaving the operator to remember. */
-  const mid = dfuActive.value ? "\n\nA DFU IS RUNNING — rebooting now abandons it " +
-    "and leaves the target part-flashed." : "";
+  if (refuseNodeBusy("reboot")) return;
   if (!confirm("Reboot the updater?\n\n" +
-               "The Bluetooth connection will drop and you will need to reconnect. " +
-               "Do not do this while a DFU is running." + mid)) return;
+               "The Bluetooth connection will drop and you will need to reconnect.")) return;
+  /* A run can start while the question is open. */
+  if (refuseNodeBusy("reboot")) return;
   try {
     await smp.osReset();
     log("reboot requested", "ok");
@@ -1066,6 +1075,10 @@ export async function submitNodeKey(text) {
 }
 
 export async function autoFlash() {
+  if (dfuActive.value) {
+    log("auto-flash: an update is already running", "warn");
+    return;
+  }
   if (!confirm(`Auto-flash the next matching target?\n\n` +
                `The updater will listen for GDFU beacons, match each target's ` +
                `name ("GDFU <board> <id>") against the rules in ` +
@@ -1100,7 +1113,7 @@ export async function download(fullpath) {
 export const uploading = ref(false);
 
 export async function uploadFiles(files) {
-  if (!files.length) return;
+  if (!files.length || refuseNodeBusy("upload")) return;
   uploading.value = true;
   try {
     await uploadEach(files);

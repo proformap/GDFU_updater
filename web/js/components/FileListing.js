@@ -2,6 +2,7 @@ import { computed } from "../vue.js";
 import {
   connected, deviceTransports, entries, listError, path,
   activateEntry, rename, remove, flashFile, fileInfo, inspectFile,
+  dfuActive, nodeBusy, NODE_BUSY,
 } from "../store.js";
 import { fmtSize, joinPath } from "../lib/format.js";
 import { isConfigPath } from "../lib/config-file.js";
@@ -104,7 +105,8 @@ export default {
     /* Why the flash button is greyed out, for its tooltip. Empty when it is
      * not — a title on a live button is noise. */
     const whyBlocked = (row) =>
-      row.canFlash ? "" : (BLOCKED[row.needs] ?? "");
+      !row.canFlash ? (BLOCKED[row.needs] ?? "")
+      : dfuActive.value ? "An update is already running" : "";
 
     /* One line describing what the device found, or null while nothing has
      * been asked. Deliberately terse: the full reason is the tooltip, because
@@ -124,7 +126,7 @@ export default {
     return {
       rows, empty, fmtSize, activate, rename, remove, flashFile,
       verdict, check: (row) => inspectFile(row.full, row.size),
-      whyBlocked,
+      whyBlocked, dfuActive, nodeBusy, NODE_BUSY,
     };
   },
   template: /* html */ `
@@ -152,11 +154,12 @@ export default {
                    indistinguishable from a bug, and the reason it is absent
                    is the single most useful thing to say here. -->
               <button v-if="row.isFirmware" class="primary small"
-                      :disabled="!row.canFlash" :title="whyBlocked(row)"
+                      :disabled="!row.canFlash || dfuActive" :title="whyBlocked(row)"
                       @click.stop="flashFile(row.full)">
                 <Icon name="bolt_boost" :size="16"/>Flash
               </button>
-              <button v-if="row.isFirmware" class="small"
+              <button v-if="row.isFirmware" class="small" :disabled="dfuActive"
+                      :title="dfuActive ? 'Not while an update is running' : ''"
                       @click.stop="check(row)">
                 <Icon name="search_check_2" :size="16"/>Check
               </button>
@@ -166,12 +169,12 @@ export default {
                    and would be a guessing game as pictures. The accessible
                    name is on aria-label, and the tooltip repeats the file so
                    a mis-aimed click is recoverable before it happens. -->
-              <button class="icon-only" :title="'Rename ' + row.name"
+              <button class="icon-only" :disabled="nodeBusy" :title="nodeBusy ? NODE_BUSY : 'Rename ' + row.name"
                       :aria-label="'Rename ' + row.name"
                       @click.stop="rename(row.full)">
                 <Icon name="drive_file_rename" :size="18"/>
               </button>
-              <button class="icon-only danger" :title="'Delete ' + row.name"
+              <button class="icon-only danger" :disabled="nodeBusy" :title="nodeBusy ? NODE_BUSY : 'Delete ' + row.name"
                       :aria-label="'Delete ' + row.name"
                       @click.stop="remove(row.full, row.isDir)">
                 <Icon name="trash" :size="18"/>

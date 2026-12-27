@@ -2,7 +2,7 @@ import { ref, computed } from "../vue.js";
 import {
   connected, refresh, uploadFiles, openConfig, autoFlash, reboot, powerOff,
   openFlash, openLogView, dfuActive, openScanner, busy, uploading,
-  pairedDevices, forgetDevices,
+  pairedDevices, forgetDevices, nodeBusy, NODE_BUSY,
 } from "../store.js";
 import Icon from "./Icon.js";
 
@@ -15,7 +15,8 @@ import Icon from "./Icon.js";
  * unreadable: five unlabelled glyphs is a memory test, and on a phone they
  * were also too small to hit reliably.
  *
- * "Update updater" comes first on purpose, and is never disabled. On a cold
+ * "Update updater" comes first on purpose, and is disabled only while a node
+ * is being updated: it ends in a restart. On a cold
  * open — no device paired, everything else greyed out — it is the one enabled
  * control and the obvious place to start; and once connected it is the only
  * route to the Bluetooth update, which needs that connection.
@@ -35,7 +36,7 @@ export default {
      * contains an apostrophe, and an escaped quote inside a Vue expression
      * attribute does not survive HTML attribute parsing — it compiles to
      * "Unexpected identifier 's'" and takes the whole toolbar down with it. */
-    const flashTitle = computed(() => connected.value
+    const flashTitle = computed(() => nodeBusy.value ? NODE_BUSY : connected.value
       ? "Update this updater's own firmware over Bluetooth"
       : "Update this updater's own firmware over USB, or connect for Bluetooth");
 
@@ -66,19 +67,19 @@ export default {
     return {
       connected, refresh, picker, onPick, openConfig, autoFlash, reboot,
       powerOff, openFlash, openLogView, flashTitle, dfuActive, logTitle,
-      openScanner, scanTitle, powerTitle, transferring,
+      openScanner, scanTitle, powerTitle, transferring, nodeBusy, NODE_BUSY,
       pairedDevices, forgetDevices,
     };
   },
   template: /* html */ `
     <div class="toolbar">
-      <!-- First, and NEVER disabled. It is the only enabled control on a cold
+      <!-- First, and disabled only while a node is being updated. It is the only enabled control on a cold
            open, which is where a new user starts; and it is the only way to
            reach the Bluetooth update route, which requires a connection. It
            was briefly disabled while connected — from when the dialog was USB
            only — which made OTA unreachable. The dialog decides which of its
            two routes is usable, not this button. -->
-      <button class="icon-btn" @click="openFlash"
+      <button class="icon-btn" :disabled="nodeBusy" @click="openFlash"
               :title="flashTitle" aria-label="Update updater">
         <Icon name="memory"/><span class="label">Update updater</span>
       </button>
@@ -89,8 +90,8 @@ export default {
               title="Refresh the file list" aria-label="Refresh">
         <Icon name="refresh"/><span class="label">Refresh</span>
       </button>
-      <button class="icon-btn" :disabled="!connected" @click="picker.click()"
-              title="Upload files to the device" aria-label="Upload">
+      <button class="icon-btn" :disabled="!connected || nodeBusy" @click="picker.click()"
+              :title="nodeBusy ? NODE_BUSY : 'Upload files to the device'" aria-label="Upload">
         <Icon name="upload"/><span class="label">Upload</span>
       </button>
       <button class="icon-btn" :disabled="!connected" @click="openConfig"
@@ -109,8 +110,8 @@ export default {
               @click="openScanner()" :title="scanTitle" aria-label="Scan">
         <Icon name="radar"/><span class="label">Scan</span>
       </button>
-      <button class="icon-btn" :disabled="!connected" @click="reboot"
-              title="Reboot the updater" aria-label="Reboot">
+      <button class="icon-btn" :disabled="!connected || nodeBusy" @click="reboot"
+              :title="nodeBusy ? NODE_BUSY : 'Reboot the updater'" aria-label="Reboot">
         <Icon name="restart_alt"/><span class="label">Reboot</span>
       </button>
       <!-- Next to Reboot: the other way to end a session with the device.
@@ -130,8 +131,8 @@ export default {
 
       <span class="grow"></span>
 
-      <button class="icon-btn primary" :disabled="!connected" @click="autoFlash"
-              title="Scan for a target and flash the bundle ble_firmware_mapping selects"
+      <button class="icon-btn primary" :disabled="!connected || dfuActive" @click="autoFlash"
+              :title="dfuActive ? 'An update is already running' : 'Scan for a target and flash the bundle ble_firmware_mapping selects'"
               aria-label="Auto flash">
         <Icon name="bolt"/><span class="label">Auto flash</span>
       </button>
