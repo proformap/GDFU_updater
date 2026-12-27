@@ -33,6 +33,8 @@
  * Restarted at v1 for the fork from Drone MeshCore Updater.
  *
  * **SHELL_DIGEST below is what makes that an enforced rule instead of a note.**
+ * The page shows the number, so js/lib/version.js has it too.
+ *
  * It is a hash of every precached file's *contents*, checked by
  * web/test/pwa.test.mjs; change any shell file without bumping both and the
  * test fails and prints the replacement line.
@@ -55,7 +57,7 @@
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
 const CACHE = "gdfu-updater-v20";
-const SHELL_DIGEST = "8956af430ba91a00";
+const SHELL_DIGEST = "3b6381adff0215b4";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,
@@ -108,6 +110,7 @@ const PRECACHE = [
   "js/lib/pwa.js",
   "js/lib/serial.js",
   "js/lib/seen-result.js",
+  "js/lib/version.js",
   "js/lib/smp-client.js",
   "js/lib/theme.js",
   "js/lib/usb-flashers.js",
@@ -144,7 +147,10 @@ self.addEventListener("install", (event) => {
     const cache = await caches.open(CACHE);
     /* addAll is atomic — one 404 and nothing is cached, which would leave a
      * half-installed worker claiming to work offline. Fail loudly instead. */
-    await cache.addAll(PRECACHE);
+    /* "reload" goes past the browser's HTTP cache. GitHub Pages lets that keep
+     * a file for 10 minutes, so a plain addAll soon after a deploy could store
+     * an old file in the new shell, where it stayed until the next version. */
+    await cache.addAll(PRECACHE.map(p => new Request(p, { cache: "reload" })));
     await self.skipWaiting();
   })());
 });
