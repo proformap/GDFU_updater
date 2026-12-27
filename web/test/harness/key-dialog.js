@@ -9,12 +9,12 @@ import { createApp } from "../../js/vue.js";
 import App from "../../js/App.js";
 import { SURVEY_KIND } from "../../js/lib/smp-client.js";
 import {
-  smp, connected, entries, keyHeld, logLines, openScanner, deviceTransports,
+  smp, connected, entries, listError, keyHeld, logLines, openScanner, deviceTransports,
 } from "../../js/store.js";
 
-const calls = { trigger: [], offers: [], stops: 0 };
+const calls = { trigger: [], offers: [], stops: 0, inspects: [] };
 const T = window.__keyTest = {
-  calls, rows: [], wanted: null, take: true, triggerError: "",
+  calls, rows: [], wanted: null, take: true, triggerError: "", flashable: true,
   feed: (bytes) => smp._emitDfuStatus(new DataView(new Uint8Array(bytes).buffer)),
   held: () => keyHeld.value,
   lines: () => logLines.map((l) => l.msg),
@@ -22,6 +22,7 @@ const T = window.__keyTest = {
   drop: () => smp.dispatchEvent(new CustomEvent("disconnected")),
   connect() {
     connected.value = true;
+    listError.value = "";
     deviceTransports.value = ["gdfu"];
     entries.value = [{ name: "repeater_gdfu.zip", size: 200000, type: 0 }];
   },
@@ -29,7 +30,10 @@ const T = window.__keyTest = {
 
 smp.fsxScanAll = async () => ({ scanning: true, kinds: 1 << SURVEY_KIND.GDFU, entries: T.rows });
 smp.fsxScan = async () => ({});
-smp.fsxInspect = async () => ({});
+smp.fsxInspect = async (path) => {
+  calls.inspects.push(path);
+  return { flashable: T.flashable, reason: "not for a node" };
+};
 smp.fsxStopDfu = async () => { calls.stops++; return { stopped: true }; };
 smp.fsxTriggerDfu = async (...a) => {
   calls.trigger.push(a);

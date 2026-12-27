@@ -127,13 +127,14 @@ been exercised on hardware.
 
 ### 3. Flash a target
 
-- **Flash** next to a file: the updater takes the strongest GDFU target it
-  hears above `min_rssi` and sends that file. If `ble_firmware_mapping` has
-  rules, only a target one of them names is taken, so a stranger's node is
-  left alone.
-- **Scan**: lists every GDFU target the updater can hear, with signal
-  strength. Use it to check that a target is in range, or to flash one
-  specific target.
+- **Scan** lists every GDFU target the updater can hear, with its ID and
+  signal strength. Press **Flash…** next to a target, choose the file, check
+  both once more and press **Start update**.
+- **Flash** next to a file opens the same list with the file already chosen,
+  so only the target is left to pick. A target that is not in update mode yet
+  appears in the list as soon as the updater hears it.
+- You choose the target yourself in both cases, so `min_rssi` and
+  `ble_firmware_mapping` do not apply. The last step warns about a weak signal.
 - **Auto flash** chooses the file by the target's name (`GDFU <board> <id>`),
   using the rules in `ble_firmware_mapping` (under **Config**). Use it when
   one updater carries firmware for several kinds of device.
@@ -159,8 +160,8 @@ not released yet.** Nodes without a key are updated as before.
 
 The scanner marks nodes with a key as **KEY**.
 
-1. Press **Scan**, then **Flash…** next to the node, and choose the file.
-2. Enter the key. The form works with password managers: user name = node ID,
+1. Choose the node and the file, as above.
+2. Enter the key in the last step. The form works with password managers: user name = node ID,
    password = key.
 3. Keep the page open and connected until the update ends. Each new attempt
    needs the key again, and the page supplies it.
@@ -168,8 +169,8 @@ The scanner marks nodes with a key as **KEY**.
 The key stays in the browser. It is not stored and not sent to the updater,
 which only gets keys for one attempt.
 
-**Flash** next to a file and **Auto flash** cannot update such a node. If the
-updater picks one, the node refuses, nothing is erased, and the run ends.
+**Auto flash** cannot update such a node. If the updater picks one, the node
+refuses, nothing is erased, and the run ends.
 
 What the key does not do:
 

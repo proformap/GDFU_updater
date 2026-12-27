@@ -459,6 +459,14 @@ a.flash-note { color: var(--accent); }
   color: var(--accent);
 }
 .scan-badge.lock { background: none; padding: 0; }
+.scan-what {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 12px 0 8px; font-size: 13px; color: var(--muted);
+}
+.scan-what span { min-width: 0; overflow-wrap: anywhere; }
+.scan-what b { color: var(--fg); font-weight: 600; }
+.scan-what button { flex: none; }
+.scan-id-under { display: none; }
 .scan-id { color: var(--muted); font-size: 12px; }
 .scan-id code { font-family: var(--mono); font-size: 11px; }
 
@@ -474,6 +482,7 @@ a.flash-note { color: var(--accent); }
 .key-form { display: flex; flex-direction: column; min-height: 0; }
 .key-what { margin: 10px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .key-what b { color: var(--fg); font-weight: 500; }
+.key-weak { margin: 6px 0 0; font-size: 13px; color: var(--danger); }
 .key-line { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .key-line label { flex: 0 0 56px; font-size: 13px; font-weight: 500; }
 /* 16px: below that, iOS zooms the page when the field gets the focus. */
@@ -520,6 +529,12 @@ a.flash-note { color: var(--accent); }
   .scan-table th:nth-child(3), .scan-table td.scan-id {
     width: 0; padding-left: 0; padding-right: 0;
     overflow: hidden; visibility: hidden;
+  }
+
+  /* The ID moves under the name: it is what tells two nodes of a kind apart. */
+  .scan-id-under {
+    display: block; margin-top: 2px; font-family: var(--mono); font-size: 11px;
+    font-weight: 400; color: var(--muted);
   }
 
   /* It stays a table here — three columns fit on a phone once the address is

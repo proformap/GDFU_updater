@@ -560,7 +560,15 @@ export async function inspectFile(fullpath, size) {
   return fileInfo[fullpath];
 }
 
+/* Flash next to a file: the file is chosen, the scanner asks for the node.
+ *
+ * Before v18 of the page the updater took the strongest node it heard. Which one
+ * that was showed only afterwards, and a node with a key refused. */
 export async function flashFile(fullpath) {
+  if (dfuActive.value) {
+    log("flash: an update is already running", "warn");
+    return;
+  }
   /* A second, much cheaper check at flash time.
    *
    * The upload check is the thorough one, but it only ever saw files this
@@ -586,20 +594,9 @@ export async function flashFile(fullpath) {
       return;
     }
   } catch (e) {
-    log(`${name}: could not be inspected (${e.message}) — flashing anyway`, "warn");
+    log(`${name}: could not be inspected (${e.message}) — going on anyway`, "warn");
   }
-
-  if (!confirm(`Flash "${name}" to a GDFU target?\n\n` +
-               `The updater will listen for GDFU beacons on the configured ` +
-               `profile and flash the strongest target above min_rssi ` +
-               `(one ble_firmware_mapping names, if it has rules). Progress ` +
-               `appears here as it happens; the device log has the detail.`)) return;
-  try {
-    await smp.fsxTriggerDfu(fullpath);
-    log(`DFU triggered: ${fullpath}`, "ok");
-  } catch (e) {
-    log(`DFU trigger: ${e.message}`, "err");
-  }
+  if (connected.value && !dfuActive.value) openScanner(fullpath);
 }
 
 /*
@@ -650,6 +647,8 @@ export function openFlash() { flashOpen.value = true; }
  * just the tidy version of that.
  */
 export const scannerOpen  = ref(false);
+/* The file to flash when it was chosen before the node, or "". */
+export const scanFile     = ref("");
 export const scanEntries  = ref([]);
 export const scanning     = ref(false);
 export const scanError    = ref("");
@@ -803,7 +802,8 @@ export function setScanAuto(on) {
   }
 }
 
-export function openScanner() {
+export function openScanner(file = "") {
+  scanFile.value = file;
   scannerOpen.value = true;
   scanEntries.value = [];
   scanError.value = "";
@@ -929,44 +929,18 @@ export function activateEntry(fullpath, isDir) {
  * rather than omitting the key, so the request shape doesn't depend on how
  * the decoder treats a missing field.
  */
-/* Flash one named file at one specific target, chosen from the scanner.
- * Not routed through flashFile(): the operator has overruled min_rssi by
- * picking one, so the confirm says which device, not which rules. */
-export async function flashToTarget(fullpath, addr, label) {
-  const name = fullpath.split("/").pop();
-  const who = label || addr;
-  const how = `The updater will wait for this exact target's beacon — the ` +
-              `minimum-signal setting does not apply — and start the GDFU ` +
-              `session.`;
-  if (!confirm(`Flash "${name}" to ${who}?\n\n${how}\n\n` +
-               `Progress appears here as it happens; the device log has the detail.`)) {
-    return false;
-  }
-  try {
-    await smp.fsxTriggerDfu(fullpath, addr);
-    log(`DFU triggered: ${name} -> ${who}`, "ok");
-    /* The run owns the radio from here, so the survey is over whether we say
-     * so or not. Closing the panel makes that visible instead of leaving a
-     * frozen list that quietly fills with "radio is busy". */
-    closeScanner();
-    return true;
-  } catch (e) {
-    log(`DFU trigger: ${e.message}`, "err");
-    return false;
-  }
-}
-
 /* ---- a node with a key --------------------------------------------------
  *
- * A node with a key says so in its beacon (targetAuth), and the scanner then
- * comes here instead of to flashToTarget(). The key lives in one KeySession,
+ * A node with a key says so in its beacon (targetAuth), and the last step then
+ * asks for it. The key lives in one KeySession,
  * from a correct entry until the run ends, is stopped, or the link drops. It
  * is never logged, and never kept in a ref: a ref is what devtools and a
  * careless template show.
  */
 
-/* What the form asks for: { addr, label, fingerprint, path, name }, or with
- * `resume` instead of a file for a run that is already waiting. */
+/* The last step before an update: { addr, label, rssi, path, name }, and the
+ * node's `fingerprint` if it needs a key ("" if not). With `resume` instead of
+ * a file for a run that is already waiting for its key. */
 export const keyPrompt = ref(null);
 /* Whether a key is held. The key itself is only in `keySession`. */
 export const keyHeld = ref(false);
@@ -1004,12 +978,14 @@ export function keyBlocked(auth) {
   return "";
 }
 
-export function openKeyPrompt(fullpath, addr, label, auth) {
+/* `row` is a node from the scanner, `auth` its targetAuth(). */
+export function openStart(fullpath, row, auth) {
   /* The device scans for the target itself, and one dialog at a time is what
    * onEscape() counts on. */
   closeScanner();
   keyPrompt.value = {
-    addr, label: label || addr, fingerprint: auth.fingerprint,
+    addr: row.id, label: row.name || row.id, rssi: row.rssi,
+    fingerprint: auth?.fingerprint ?? "",
     path: fullpath, name: fullpath.split("/").pop(),
   };
 }
@@ -1030,6 +1006,27 @@ export async function resumeWithKey() {
 }
 
 export function closeKeyPrompt() { keyPrompt.value = null; }
+
+/* Back to the nodes, with the same file. */
+export function backToNodes() {
+  const file = keyPrompt.value?.path ?? "";
+  keyPrompt.value = null;
+  openScanner(file);
+}
+
+/* Start an update of a node without a key. Throws with a sentence for the form. */
+export async function startWithoutKey() {
+  const p = keyPrompt.value;
+  if (!p) return;
+  try {
+    await smp.fsxTriggerDfu(p.path, p.addr);
+  } catch (e) {
+    log(`DFU trigger: ${e.message}`, "err");
+    throw new Error(`The update did not start: ${e.message}.`);
+  }
+  keyPrompt.value = null;
+  log(`DFU triggered: ${p.name} -> ${p.label} (${p.addr})`, "ok");
+}
 
 /* Check the key, then start the run or answer the one that waits. Throws with
  * a sentence for the form, and holds no key then. */

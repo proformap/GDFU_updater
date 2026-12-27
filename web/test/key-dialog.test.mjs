@@ -104,9 +104,21 @@ T.scan(); await wait();
     btn("Flash…", by("Broken")).disabled && /no valid key/.test(btn("Flash…", by("Broken")).title));
   await press(btn("Flash…", by("Plain")));
   await press(d.querySelector(".scan-file"));
-  t("a node without a key is flashed as before",
-    T.calls.trigger.length === 1 && T.calls.trigger[0].length === 2 && asked.length === 1 && !form());
-  T.calls.trigger.length = asked.length = 0;
+  t("a node without a key gets the same last step, without a key field",
+    !!form() && !keyIn() && !form().querySelector("input") && !T.calls.trigger.length);
+  t("...with file, node and ID",
+    /repeater_gdfu\.zip to .*Plain ?, ID 0A0B0C0D/.test(form().querySelector(".key-what").textContent.replace(/\s+/g, " ")),
+    form().querySelector(".key-what").textContent.replace(/\s+/g, " "));
+  t("...and the button has the focus", d.activeElement === btn("Start update"));
+  T.triggerError = "busy";
+  await press(btn("Start update"));
+  t("...a refused start is shown there", !!form() && /did not start: busy/.test(errText()));
+  T.triggerError = ""; T.calls.trigger.length = 0;
+  await press(btn("Start update"));
+  t("...and it starts this node, without a key and without another question",
+    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", "gdfu:0A0B0C0D"]]) &&
+    !asked.length && !form());
+  T.calls.trigger.length = 0;
 }
 await openForm();
 t("a node with a key opens the form and starts nothing", !!form() && !T.calls.trigger.length && !asked.length);
@@ -136,6 +148,26 @@ keyIn().value = KEY;
 await press(btn("Copy key"));
 t("ID and key are copied", copied.join() === `${V.inputs.target_id},${KEY}`);
 t("...with a word about the clipboard", /clipboard/.test(d.querySelector("#key-overlay .warn")?.textContent ?? ""));
+
+{
+  const fill = async (value) => {
+    keyIn().focus(); keyIn().value = value;
+    keyIn().dispatchEvent(new w.Event("input", { bubbles: true })); await wait(150);
+  };
+  const send = form().querySelector('button[type="submit"]');
+  await fill("");
+  await fill(KEY.slice(0, 20));
+  t("half a key leaves the focus in the field", d.activeElement === keyIn());
+  for (let i = 21; i <= KEY.length; i++) {
+    keyIn().value = KEY.slice(0, i); keyIn().dispatchEvent(new w.Event("input", { bubbles: true }));
+  }
+  await wait(150);
+  t("typing the last digit by hand does too", d.activeElement === keyIn());
+  await fill("");
+  await fill(KEY);
+  t("a key filled in at once moves on to the button, so a phone's keyboard closes",
+    d.activeElement === send && keyIn().value === KEY && !T.calls.trigger.length);
+}
 
 await enter("FF" + KEY.slice(2));
 t("a wrong key starts nothing", !T.calls.trigger.length && !T.held() && /not the key of this node/.test(errText()), errText());
@@ -220,6 +252,65 @@ const wasOpen = !!form();
 await feed(STATE.FAILED, { result: RESULT.KEY_TIMEOUT });
 t("the form closes when the run ends without it", wasOpen && !form());
 t("still no trace of the key", !traces());
+
+/* --- Flash next to a file: the file first, then the node ----------------- */
+
+T.connect();
+await feed(STATE.IDLE);
+T.calls.trigger.length = 0;
+{
+  const TWIN = "gdfu:0A0B0C0E";
+  const scanner = () => d.querySelector("#scanner-overlay");
+  const rowOf = (id) => [...d.querySelectorAll(".scan-row")].find((x) => x.textContent.includes(id));
+  const flash = () => press(btn("Flash", d.querySelector(".file-table")));
+  T.rows = [row({ rssi: -82 }), row({ id: TWIN, rssi: -50, fp: [9, 9, 9, 9] })];
+
+  T.flashable = false;
+  await flash();
+  t("a file the updater cannot flash opens nothing", !scanner() && /not for a node/.test(T.lines().at(-1)));
+  T.flashable = true;
+
+  await flash();
+  t("Flash next to a file starts nothing and asks for the node",
+    !!scanner() && !T.calls.trigger.length && !asked.length &&
+    /Choose the node for repeater_gdfu\.zip/.test(scanner().textContent.replace(/\s+/g, " ")));
+  t("two nodes with the same name show their IDs",
+    rowOf("01020304").querySelector(".scan-id-under").textContent === "01020304" &&
+    rowOf("0A0B0C0E").querySelector(".scan-id-under").textContent === "0A0B0C0E");
+  await press(btn("Choose", rowOf("01020304")));
+  t("the file is not asked for again", !!form() && !scanner());
+  t("the chosen node is taken, not the strongest",
+    form().querySelector('input[autocomplete="username"]').value === V.inputs.target_id);
+  t("a weak signal is said", /-82 dBm/.test(d.querySelector(".key-weak")?.textContent ?? ""));
+
+  keyIn().value = KEY;
+  await press(btn("Back", d.querySelector("#key-overlay")));
+  t("Back leads to the nodes with the same file, and drops the key",
+    !form() && /Choose the node for repeater_gdfu\.zip/.test(scanner().textContent.replace(/\s+/g, " ")) && !traces());
+  await press(btn("Choose", rowOf("0A0B0C0E")));
+  t("no word about a good signal", !d.querySelector(".key-weak"));
+  await enter(KEY);
+  t("the key of the other node is refused", /not the key of this node/.test(errText()) && !T.calls.trigger.length);
+  await press(btn("Back", d.querySelector("#key-overlay")));
+  await press(btn("Other file…"));
+  t("another file can be chosen instead", !!btn("Flash…", rowOf("01020304")) && !btn("Other file…"));
+  await press(btn("Flash…", rowOf("01020304")));
+  await press(d.querySelector(".scan-file"));
+  await enter(KEY);
+  t("the right key starts the run for exactly this node",
+    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", PIN, true]]) && !form());
+
+  await feed(STATE.SCANNING);
+  T.calls.inspects.length = 0;
+  await flash();
+  t("no new update while one is running", !scanner() && !T.calls.inspects.length && /already running/.test(T.lines().at(-1)));
+  await feed(STATE.DONE, { result: RESULT.OK });
+
+  const scanBtn = [...d.querySelectorAll(".toolbar button")].find((b) => b.getAttribute("aria-label") === "Scan");
+  await press(scanBtn);
+  t("Scan opens the same list without a file", !!scanner() && !btn("Other file…") && !!btn("Flash…", rowOf("01020304")));
+  t("still no trace of the key", !traces());
+}
 
 t("no console errors", errors.length === 0, errors.join(" | ").slice(0, 400));
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");
