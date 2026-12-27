@@ -25,6 +25,7 @@ import { inspectFirmware, isFirmwareName, transportsFromMask,
 import { isLogPath } from "./lib/log-file.js";
 import { PHASE, connectProblem, watchPin } from "./lib/pairing.js";
 import { SerialLink, webSerialAvailable } from "./lib/serial.js";
+import { isSeen, markSeen } from "./lib/seen-result.js";
 import { idleStatus, STATE as DFU_STATE }
   from "./lib/dfu-status.js";
 
@@ -212,6 +213,16 @@ smp.addEventListener("disconnected", () => {
  * which reads as instability rather than as measurement noise. */
 const RATE_ALPHA = 0.3;
 
+/* The updater keeps a run's result until its next run or restart, and sends it
+ * on every connect. That is right for a flight nobody watched, but a success
+ * already seen here is old news. So this browser remembers the last result it
+ * has shown; a failure counts as seen only once it is dismissed. */
+export const resultSeen = ref(false);
+export function dismissResult() {
+  markSeen(dfuStatus.value);
+  resultSeen.value = true;
+}
+
 smp.addEventListener("dfustatus", (e) => {
   const next = e.detail.status;
   const prev = dfuStatus.value;
@@ -243,7 +254,12 @@ smp.addEventListener("dfustatus", (e) => {
   }
   const ended = next.terminal && !prev.terminal;
 
+  if (!next.terminal) resultSeen.value = false;
   if (ended) {
+    resultSeen.value = !prev.active && isSeen(next);
+    if (next.ok) markSeen(next);
+  }
+  if (ended && !resultSeen.value) {
     log(`DFU ${next.ok ? "succeeded" : "failed"}: ${next.resultLabel}`,
         next.ok ? "ok" : "err");
   }

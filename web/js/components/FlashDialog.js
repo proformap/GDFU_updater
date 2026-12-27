@@ -5,6 +5,7 @@ import {
   SUPPORTED_METHODS, flasherFor, apiAvailable, entryIsFlashable,
 } from "../lib/usb-flashers.js";
 import { connected } from "../store.js";
+import { PAGE_VERSION } from "../lib/version.js";
 import BleUpdate from "./BleUpdate.js";
 import SerialFlash from "./SerialFlash.js";
 
@@ -117,6 +118,7 @@ export default {
     }
 
     return {
+      PAGE_VERSION,
       connected, entries, manifestError, board, entry, flasher, anyUsb, usable, blocked,
       running, boardLabel, close,
     };
@@ -198,6 +200,7 @@ export default {
         </div>
 
         <div class="cfg-foot">
+          <span class="page-version">Page {{ PAGE_VERSION }}</span>
           <span class="grow"></span>
           <button :disabled="!!running" @click="close">Close</button>
         </div>

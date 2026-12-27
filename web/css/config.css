@@ -477,6 +477,8 @@ a.flash-note { color: var(--accent); }
 }
 .scan-file-name { font-family: var(--mono); font-size: 12px; }
 
+.page-version { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
+
 /* The node key form. */
 .key-modal { width: min(440px, 100%); }
 .key-form { display: flex; flex-direction: column; min-height: 0; }
