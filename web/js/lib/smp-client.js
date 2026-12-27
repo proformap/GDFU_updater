@@ -248,6 +248,11 @@ const MAX_FRAG = 240;
 const ONE_WRITE_FIRST = 160;
 const ONE_WRITE_NEXT  = 200;
 
+/* An image upload starts with an erase that keeps the updater silent for up to
+ * a second. A new link may give up after 720 ms. The updater asks for 4000 ms
+ * 5 s after the connect (CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT), so wait past it. */
+const STEADY_MS = 8000;
+
 /* An iPhone or iPad. An iPad calls itself a Mac, but has a touch screen. */
 export function isIos(nav = globalThis.navigator) {
   return /iPhone|iPad|iPod/.test(nav?.userAgent ?? "") ||
@@ -267,6 +272,7 @@ export class SmpClient extends EventTarget {
      * (27 December 2026, first piece of an image, twice), while messages of
      * one write work. So images go in pieces of one write there: slower. */
     this.oneWrite = isIos();
+    this.linkedAt = null;          // when the current link came up
     this.mtu = 20;                 // conservative default; grows on first write
     this.pending = new Map();      // seq -> { resolve, reject, timeout }
     this.seq = 0;
@@ -361,6 +367,7 @@ export class SmpClient extends EventTarget {
     this._setPhase(PHASE.LINK);
     const gatt = await this.device.gatt.connect();
     this.gatt = gatt;
+    this.linkedAt = Date.now();
     const svc = await gatt.getPrimaryService(SMP_SERVICE);
     const char = await svc.getCharacteristic(SMP_CHAR);
     /* The first thing an updater with pairing refuses to a stranger. The
@@ -1026,6 +1033,8 @@ export class SmpClient extends EventTarget {
    */
   async imgUpload(bytes, onProgress = null) {
     const sha = await sha256(bytes);
+    const wait = this.linkedAt === null ? 0 : this.linkedAt + STEADY_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, Math.min(wait, STEADY_MS)));
     let off = 0;
     let stalls = 0;
     while (off < bytes.length) {

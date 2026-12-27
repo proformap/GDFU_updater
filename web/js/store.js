@@ -26,6 +26,7 @@ import { isLogPath } from "./lib/log-file.js";
 import { PHASE, connectProblem, watchPin } from "./lib/pairing.js";
 import { SerialLink, webSerialAvailable } from "./lib/serial.js";
 import { isSeen, markSeen } from "./lib/seen-result.js";
+import { DisplayLock } from "./lib/display-lock.js";
 import { idleStatus, STATE as DFU_STATE }
   from "./lib/dfu-status.js";
 
@@ -1127,6 +1128,15 @@ export async function download(fullpath) {
  * (each file is its own task()), and Power off must stay disabled across the
  * gap: the next file is about to start. */
 export const uploading = ref(false);
+/* The updater's own image is on its way (BleUpdate.js). */
+export const imageUploading = ref(false);
+
+/* What stops when a phone goes to sleep: uploads, and a node's update, which
+ * may need new session keys from this page. */
+export const displayState = ref("off");
+const displayLock = new DisplayLock((s) => { displayState.value = s; });
+watch(() => uploading.value || imageUploading.value || nodeBusy.value,
+  (needed) => { displayLock.want(needed); });
 
 export async function uploadFiles(files) {
   if (!files.length || refuseNodeBusy("upload")) return;
