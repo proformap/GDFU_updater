@@ -15,7 +15,7 @@ import {
 export default {
   name: "PairingPanel",
   setup() {
-    /* An older updater asks for nothing, and a paired device is let in without
+    /* An updater without pairing asks for nothing, and a paired device is let in without
      * a code. Neither ever sees `askingForCode`. */
     const mode = computed(() => {
       if (connected.value || !bluetoothAvailable.value) return "";
@@ -50,7 +50,7 @@ export default {
       <details :open="mode === 'code' || usbPin.state !== 'off'">
         <summary>{{ mode === "hint" ? "Some updaters ask for a six-digit code. Where do I find it?" : "Where is the code?" }}</summary>
         <p v-if="mode === 'hint'">
-          Updaters with pairing ask once per phone or computer. Older updaters
+          Updaters with pairing ask once per phone or computer. The others
           connect without a code.
         </p>
         <p><b>With a display:</b> the updater shows the code there.</p>

@@ -23,6 +23,19 @@ const t = (name, ok, extra = "") => {
 const wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const all = (p) => [p.title, ...p.lines].join(" ");
 
+/* --- the firmware's settings ---------------------------------------------- */
+{
+  const conf = (f) => new Map(readFileSync(join(WEB, "../updater", f), "utf8").split("\n")
+    .filter((l) => l.startsWith("CONFIG_")).map((l) => l.split("=")));
+  const esp = conf("socs/esp32s3_procpu.conf"), nrf = conf("pairing-test.conf");
+  const differ = [...new Set([...esp.keys(), ...nrf.keys()])]
+    .filter((k) => !k.startsWith("CONFIG_ESP32_") && esp.get(k) !== nrf.get(k));
+  t("pairing is on for the ESP32-S3 boards", esp.get("CONFIG_APP_BT_PAIRING") === "y");
+  t("...only with a code: level 4", esp.get("CONFIG_BT_SMP_SC_ONLY") === "y" &&
+    esp.get("CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN") === "y");
+  t("the test build of the others has the same settings", differ.length === 0, differ.join(" "));
+}
+
 /* --- the messages --------------------------------------------------------- */
 
 const name = "Heltec V3 Updater";
