@@ -65,9 +65,7 @@ const t = (name, ok, extra = "") => {
 const feed = async (state, o = {}) => {
   const b = new Uint8Array(HEADER_LEN);
   b[0] = PAYLOAD_VERSION; b[1] = state; b[3] = o.result ?? RESULT.NONE; b[4] = o.attempt ?? 1; b[5] = 5;
-  const name = new TextEncoder().encode(o.target ?? "");
-  b[7] = name.length;
-  T.feed([...b, ...name]);
+  T.feed([...b]);
   await wait();
 };
 const btn = (label, root = d) => [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === label);
@@ -106,9 +104,21 @@ T.scan(); await wait();
     btn("Flash…", by("Broken")).disabled && /no valid key/.test(btn("Flash…", by("Broken")).title));
   await press(btn("Flash…", by("Plain")));
   await press(d.querySelector(".scan-file"));
-  t("a node without a key is flashed as before",
-    T.calls.trigger.length === 1 && T.calls.trigger[0].length === 2 && asked.length === 1 && !form());
-  T.calls.trigger.length = asked.length = 0;
+  t("a node without a key gets the same last step, without a key field",
+    !!form() && !keyIn() && !form().querySelector("input") && !T.calls.trigger.length);
+  t("...with file, node and ID",
+    /repeater_gdfu\.zip to .*Plain ?, ID 0A0B0C0D/.test(form().querySelector(".key-what").textContent.replace(/\s+/g, " ")),
+    form().querySelector(".key-what").textContent.replace(/\s+/g, " "));
+  t("...and the button has the focus", d.activeElement === btn("Start update"));
+  T.triggerError = "busy";
+  await press(btn("Start update"));
+  t("...a refused start is shown there", !!form() && /did not start: busy/.test(errText()));
+  T.triggerError = ""; T.calls.trigger.length = 0;
+  await press(btn("Start update"));
+  t("...and it starts this node, without a key and without another question",
+    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", "gdfu:0A0B0C0D"]]) &&
+    !asked.length && !form());
+  T.calls.trigger.length = 0;
 }
 await openForm();
 t("a node with a key opens the form and starts nothing", !!form() && !T.calls.trigger.length && !asked.length);
@@ -243,84 +253,63 @@ await feed(STATE.FAILED, { result: RESULT.KEY_TIMEOUT });
 t("the form closes when the run ends without it", wasOpen && !form());
 t("still no trace of the key", !traces());
 
-/* --- Flash next to a file, and the updater picks a node with a key -------- */
+/* --- Flash next to a file: the file first, then the node ----------------- */
 
 T.connect();
 await feed(STATE.IDLE);
-const FILE = "/lfs1/repeater_gdfu.zip", TARGET = `GDFU Solar ${V.inputs.target_id}`;
-const other = row({ id: "gdfu:0A0B0C0E", name: "GDFU Other", fp: [9, 9, 9, 9] });
-const plain = async (result = RESULT.KEY_REQUIRED) => {
-  T.calls.trigger.length = 0;
-  await T.flash(FILE);
-  await feed(STATE.SCANNING);
-  await feed(STATE.FAILED, { result, target: TARGET });
-};
-const banner = () => d.querySelector(".dfu-banner");
+T.calls.trigger.length = 0;
 {
-  T.rows = [other, row()];
-  T.calls.scanStops = 0;
-  await plain();
-  t("Flash next to a file starts a plain run", JSON.stringify(T.calls.trigger) === JSON.stringify([[FILE]]));
-  t("a node that needs a key leads to the form", !!form());
-  t("...for the node that refused, not another one in range",
-    form()?.querySelector('input[autocomplete="username"]').value === V.inputs.target_id);
-  t("...with the file that was picked", /repeater_gdfu\.zip to .*Solar/.test(form()?.textContent.replace(/\s+/g, " ")));
-  t("the scan for it is ended", T.calls.scanStops === 1);
-  t("the banner asks instead of reporting a failure",
-    banner().classList.contains("run") && /needs its key/.test(banner().textContent) && !/Failed/.test(banner().textContent));
+  const TWIN = "gdfu:0A0B0C0E";
+  const scanner = () => d.querySelector("#scanner-overlay");
+  const rowOf = (id) => [...d.querySelectorAll(".scan-row")].find((x) => x.textContent.includes(id));
+  const flash = () => press(btn("Flash", d.querySelector(".file-table")));
+  T.rows = [row({ rssi: -82 }), row({ id: TWIN, rssi: -50, fp: [9, 9, 9, 9] })];
 
-  await press(form().querySelector('button[title="Close"]') ?? d.querySelector('#key-overlay button[title="Close"]'));
-  t("closing the form shows the failure, with a way back",
-    !form() && banner().classList.contains("fail") && !!btn("Enter key…") &&
-    /before anything was erased/.test(banner().textContent) && !/under Scan/.test(banner().textContent));
-  await press(btn("Enter key…"));
-  t("...which opens the form again", !!form());
-  T.calls.trigger.length = 0;
+  T.flashable = false;
+  await flash();
+  t("a file the updater cannot flash opens nothing", !scanner() && /not for a node/.test(T.lines().at(-1)));
+  T.flashable = true;
+
+  await flash();
+  t("Flash next to a file starts nothing and asks for the node",
+    !!scanner() && !T.calls.trigger.length && !asked.length &&
+    /Choose the node for repeater_gdfu\.zip/.test(scanner().textContent.replace(/\s+/g, " ")));
+  t("two nodes with the same name show their IDs",
+    rowOf("01020304").querySelector(".scan-id-under").textContent === "01020304" &&
+    rowOf("0A0B0C0E").querySelector(".scan-id-under").textContent === "0A0B0C0E");
+  await press(btn("Choose", rowOf("01020304")));
+  t("the file is not asked for again", !!form() && !scanner());
+  t("the chosen node is taken, not the strongest",
+    form().querySelector('input[autocomplete="username"]').value === V.inputs.target_id);
+  t("a weak signal is said", /-82 dBm/.test(d.querySelector(".key-weak")?.textContent ?? ""));
+
+  keyIn().value = KEY;
+  await press(btn("Back", d.querySelector("#key-overlay")));
+  t("Back leads to the nodes with the same file, and drops the key",
+    !form() && /Choose the node for repeater_gdfu\.zip/.test(scanner().textContent.replace(/\s+/g, " ")) && !traces());
+  await press(btn("Choose", rowOf("0A0B0C0E")));
+  t("no word about a good signal", !d.querySelector(".key-weak"));
+  await enter(KEY);
+  t("the key of the other node is refused", /not the key of this node/.test(errText()) && !T.calls.trigger.length);
+  await press(btn("Back", d.querySelector("#key-overlay")));
+  await press(btn("Other file…"));
+  t("another file can be chosen instead", !!btn("Flash…", rowOf("01020304")) && !btn("Other file…"));
+  await press(btn("Flash…", rowOf("01020304")));
+  await press(d.querySelector(".scan-file"));
   await enter(KEY);
   t("the right key starts the run for exactly this node",
-    JSON.stringify(T.calls.trigger) === JSON.stringify([[FILE, PIN, true]]) && !form() && !btn("Enter key…"));
-  await feed(STATE.SCANNING);
-  await feed(STATE.DONE, { result: RESULT.OK, target: TARGET });
-  t("...and the key is forgotten at the end", !T.held() && !traces());
-
-  await plain(RESULT.NO_TARGET);
-  t("another failure asks for no key", !form() && !btn("Enter key…"));
+    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", PIN, true]]) && !form());
 
   await feed(STATE.SCANNING);
-  await feed(STATE.FAILED, { result: RESULT.KEY_REQUIRED, target: TARGET });
-  t("a run this page did not start asks for no key", !form() && !btn("Enter key…"));
+  T.calls.inspects.length = 0;
+  await flash();
+  t("no new update while one is running", !scanner() && !T.calls.inspects.length && /already running/.test(T.lines().at(-1)));
+  await feed(STATE.DONE, { result: RESULT.OK });
 
-  T.logView(true); await wait();
-  await plain();
-  t("no form on top of another dialog, but the button is there", !form() && !!btn("Enter key…"));
-  T.logView(false); await wait();
-
-  T.rows = [other]; T.scanError = "busy";
-  await press(btn("Enter key…"));
-  t("the page keeps listening while the node is not heard", !form() && /looking for the node/.test(banner().textContent));
-  T.scanError = ""; T.rows = [other, row()];
-  await wait(1100);
-  t("...and asks as soon as it is", !!form());
-  await press(d.querySelector('#key-overlay button[title="Close"]'));
-
-  T.rows = [row({ fp: [0, 0, 0, 0] })];
-  await press(btn("Enter key…"));
-  t("a node without a valid key opens no form, and the log says why",
-    !form() && /no valid key/.test(T.lines().at(-1)), T.lines().at(-1));
-
-  T.rows = [];
-  await plain();
-  T.drop(); await wait(1100);
-  T.rows = [row()];
-  T.connect(); await feed(STATE.FAILED, { result: RESULT.KEY_REQUIRED, target: TARGET });
-  t("a dropped link ends the search and the offer", !form() && !btn("Enter key…"));
-
-  T.rows = [];
-  await plain();
-  await press(d.querySelector(".dfu-dismiss"));
-  T.rows = [row()]; T.scan(); await wait(1100);
-  t("opening the scanner ends the search and keeps its scan", !form() && !!d.querySelector("#scanner-overlay"));
-  T.unscan(); await wait();
+  const scanBtn = [...d.querySelectorAll(".toolbar button")].find((b) => b.getAttribute("aria-label") === "Scan");
+  await press(scanBtn);
+  t("Scan opens the same list without a file", !!scanner() && !btn("Other file…") && !!btn("Flash…", rowOf("01020304")));
+  t("still no trace of the key", !traces());
 }
 
 t("no console errors", errors.length === 0, errors.join(" | ").slice(0, 400));

@@ -1,6 +1,5 @@
 import { ref, computed, watch } from "../vue.js";
-import { dfuStatus, dfuRate, openLogView, stopDfu, stopping, keyMissing, resumeWithKey,
-         keyOffer, keyLooking, askForNodeKey, keyPrompt } from "../store.js";
+import { dfuStatus, dfuRate, openLogView, stopDfu, stopping, keyMissing, resumeWithKey } from "../store.js";
 import { STATE } from "../lib/dfu-status.js";
 import Icon from "./Icon.js";
 
@@ -60,19 +59,7 @@ export default {
       return s.value.percent;
     });
 
-    /* The node refused a plain update and the page is asking for its key: the
-     * next step, not a failure. Closing the form makes it one again. */
-    const asking = computed(() =>
-      !!keyOffer.value && (keyLooking.value || !!keyPrompt.value));
-    const stateLabel = computed(() =>
-      asking.value ? "This node needs its key" : s.value.stateLabel);
-    const resultLabel = computed(() => !keyOffer.value ? s.value.resultLabel
-      : !asking.value ? "this node needs its key — it refused the update before anything was erased"
-      : keyLooking.value ? "nothing was erased — looking for the node to ask for its key…"
-      : "nothing was erased — enter the key to start the update");
-
     const tone = computed(() => {
-      if (asking.value) return "run";
       if (s.value.state === STATE.DONE) return "ok";
       if (s.value.state === STATE.FAILED) return "fail";
       return "run";
@@ -122,18 +109,16 @@ export default {
       status: s, show, determinate, barPercent, tone, detail, subject,
       dismissed, openLog, logLabel, logTitle, STATE, stopDfu, stopping,
       keyMissing, resumeWithKey,
-      keyOffer, asking, askForNodeKey, stateLabel, resultLabel,
     };
   },
   template: /* html */ `
     <div v-if="show" class="dfu-banner" :class="tone" role="status" aria-live="polite">
       <div class="dfu-row">
         <span class="dfu-dot" aria-hidden="true"></span>
-        <span class="dfu-state">{{ stateLabel }}</span>
+        <span class="dfu-state">{{ status.stateLabel }}</span>
         <span class="dfu-subject" v-if="subject">{{ subject }}</span>
         <span class="grow"></span>
         <button v-if="keyMissing" class="dfu-key primary" @click="resumeWithKey">Enter key…</button>
-        <button v-else-if="keyOffer && !asking" class="dfu-key primary" @click="askForNodeKey">Enter key…</button>
         <button class="icon-btn dfu-watch" @click="openLog"
                 :title="logTitle" aria-label="Open the device log">
           <Icon name="description"/><span class="label">{{ logLabel }}</span>
@@ -158,7 +143,7 @@ export default {
         <span v-if="determinate" class="dfu-pct">{{ barPercent }}%</span>
         <span>{{ detail }}</span>
         <span class="grow"></span>
-        <span v-if="status.terminal" class="dfu-result">{{ resultLabel }}</span>
+        <span v-if="status.terminal" class="dfu-result">{{ status.resultLabel }}</span>
       </div>
     </div>
   `,

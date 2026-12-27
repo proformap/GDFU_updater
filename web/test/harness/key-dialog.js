@@ -9,35 +9,31 @@ import { createApp } from "../../js/vue.js";
 import App from "../../js/App.js";
 import { SURVEY_KIND } from "../../js/lib/smp-client.js";
 import {
-  smp, connected, entries, keyHeld, logLines, openScanner, closeScanner, deviceTransports,
-  flashFile, openLogView, logViewOpen,
+  smp, connected, entries, listError, keyHeld, logLines, openScanner, deviceTransports,
 } from "../../js/store.js";
 
-const calls = { trigger: [], offers: [], stops: 0, scans: 0, scanStops: 0 };
+const calls = { trigger: [], offers: [], stops: 0, inspects: [] };
 const T = window.__keyTest = {
-  calls, rows: [], wanted: null, take: true, triggerError: "", scanError: "",
+  calls, rows: [], wanted: null, take: true, triggerError: "", flashable: true,
   feed: (bytes) => smp._emitDfuStatus(new DataView(new Uint8Array(bytes).buffer)),
   held: () => keyHeld.value,
   lines: () => logLines.map((l) => l.msg),
   scan: () => openScanner(),
-  unscan: () => closeScanner(),
-  flash: (path) => flashFile(path),
-  logView: (open) => { if (open) openLogView("", true); else logViewOpen.value = false; },
   drop: () => smp.dispatchEvent(new CustomEvent("disconnected")),
   connect() {
     connected.value = true;
+    listError.value = "";
     deviceTransports.value = ["gdfu"];
     entries.value = [{ name: "repeater_gdfu.zip", size: 200000, type: 0 }];
   },
 };
 
-smp.fsxScanAll = async () => {
-  calls.scans++;
-  if (T.scanError) throw new Error(T.scanError);
-  return { scanning: true, kinds: 1 << SURVEY_KIND.GDFU, entries: T.rows };
+smp.fsxScanAll = async () => ({ scanning: true, kinds: 1 << SURVEY_KIND.GDFU, entries: T.rows });
+smp.fsxScan = async () => ({});
+smp.fsxInspect = async (path) => {
+  calls.inspects.push(path);
+  return { flashable: T.flashable, reason: "not for a node" };
 };
-smp.fsxScan = async (on) => { if (!on) calls.scanStops++; return {}; };
-smp.fsxInspect = async () => ({ flashable: true });
 smp.fsxStopDfu = async () => { calls.stops++; return { stopped: true }; };
 smp.fsxTriggerDfu = async (...a) => {
   calls.trigger.push(a);
