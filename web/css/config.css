@@ -268,7 +268,9 @@ a.flash-note { color: var(--accent); }
 .flash-note.warn { color: var(--warn); }
 .flash-note.err  { color: var(--danger); }
 
-.flash-progress { display: flex; align-items: center; gap: 10px; padding: 6px 0 2px; }
+.flash-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 6px 0 2px; }
+/* On its own line, or it would squeeze the bar on a phone. */
+.flash-progress .flash-note { flex-basis: 100%; }
 .flash-progress .bar {
   flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden;
 }

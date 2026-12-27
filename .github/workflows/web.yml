@@ -203,6 +203,9 @@ jobs:
       - name: Image upload tests
         run: node web/test/image-upload.test.mjs
 
+      - name: Display lock tests
+        run: node web/test/display-lock.test.mjs
+
       - name: Nordic serial DFU tests
         run: node web/test/nordic-dfu-serial.test.mjs
 

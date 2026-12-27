@@ -77,6 +77,32 @@ const same = (b) => b.image.length === IMAGE.length && b.image.every((x, i) => x
   t("no write depends on the offset of a view", same(b));
 }
 
+{
+  /* The clock is the test's own, so nothing here really waits. */
+  const real = { now: Date.now, set: globalThis.setTimeout };
+  let now = 1_000_000;
+  const waits = [];
+  Date.now = () => now;
+  globalThis.setTimeout = (fn, ms, ...a) => {
+    if (ms > 1 && ms < 15000) { waits.push(ms); now += ms; ms = 0; }
+    return real.set(fn, ms, ...a);
+  };
+  const run = async (age) => {
+    const smp = new SmpClient();
+    smp.oneWrite = false;
+    smp.linkedAt = now - age;
+    const b = board(smp);
+    waits.length = 0;
+    await smp.imgUpload(IMAGE.subarray(0, 2000));
+    return { waits: [...waits], whole: b.image.length === 2000 };
+  };
+  const early = await run(3000), late = await run(20000);
+  Date.now = real.now; globalThis.setTimeout = real.set;
+  t("3 s after connecting it waits for a steady link", early.whole && early.waits.join() === "5000", early.waits.join());
+  t("...past the 5 s after which the updater asks for one", 3000 + (early.waits[0] ?? 0) > 5000);
+  t("20 s after connecting it starts at once", late.whole && !late.waits.length, late.waits.join());
+}
+
 const ua = (userAgent, maxTouchPoints = 0) => isIos({ userAgent, maxTouchPoints });
 t("an iPhone is recognised", ua("Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) Bluefy/3.9", 5));
 t("an iPad that calls itself a Mac too", ua("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5));
