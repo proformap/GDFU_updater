@@ -133,7 +133,9 @@ been exercised on hardware.
   setting for a drone flight. It needs `ble_firmware_mapping`.
 
 During a run, a banner shows the step, the target, progress and speed, and
-the attempt number, whether or not the browser started the run. The LED
+the attempt number, whether or not the browser started the run. While a node is
+being updated, the page locks what could break it off, such as **Reboot**,
+**Update updater**, **Upload** and deleting files. The LED
 blinks during a run, is solid when it has finished, and has its own pattern
 for a failure.
 

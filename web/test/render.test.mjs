@@ -140,7 +140,7 @@ t("Config button present",          !!app.querySelector('button[aria-label="Conf
     btns.find(b => !b.disabled)?.getAttribute("aria-label") === "Update updater",
     btns.filter(b => !b.disabled).map(b => b.textContent.trim()).join(", "));
 
-  /* And it must never be disabled at all. Checked against the source rather
+  /* And only a node's update may disable it: it ends in a restart. Checked against the source rather
      than the DOM because the bundle renders disconnected, which is exactly
      the state where the bug hides: the button was once disabled *while
      connected*, which is the only state the Bluetooth update route works in —
@@ -148,8 +148,8 @@ t("Config button present",          !!app.querySelector('button[aria-label="Conf
   const toolbarSrc = readFileSync(join(WEB, "js/components/FileToolbar.js"), "utf8");
   const updateBtn = toolbarSrc.match(/<button[^>]*aria-label="Update updater"[^>]*>/s)?.[0] ?? "";
   t("Update updater button exists in source", !!updateBtn);
-  t("Update updater is never disabled",
-    !!updateBtn && !/:disabled/.test(updateBtn), updateBtn.replace(/\s+/g, " ").slice(0, 110));
+  t("only a node's update disables Update updater",
+    !!updateBtn && /:disabled="nodeBusy"/.test(updateBtn), updateBtn.replace(/\s+/g, " ").slice(0, 110));
 }
 t("Device-log button present",      !!app.querySelector('button[aria-label="Device log"]'));
 

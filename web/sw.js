@@ -55,7 +55,7 @@
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
 const CACHE = "gdfu-updater-v7";
-const SHELL_DIGEST = "fc80cb269b426d2a";
+const SHELL_DIGEST = "782db4778db337cc";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,

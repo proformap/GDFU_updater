@@ -1,5 +1,5 @@
 import { ref, computed, watch } from "../vue.js";
-import { smp, connected, log as appLog, deviceBoard, imageUploading, displayState } from "../store.js";
+import { smp, connected, log as appLog, deviceBoard, nodeBusy, NODE_BUSY, imageUploading, displayState } from "../store.js";
 import { fmtSize } from "../lib/format.js";
 import {
   loadIndex, entryForBoard, entriesWithDfu, assetUrl,
@@ -216,6 +216,9 @@ export default {
       finally { busy.value = ""; progress.value = 0; }
     }
 
+    /* This ends in a restart, which would cut off a node's update. */
+    const checkNode = () => { if (nodeBusy.value) throw new Error(NODE_BUSY); };
+
     /* Upload, mark for test, reboot. Stops there on purpose. */
     async function apply(bytes, name) {
       const img = readUpdateImage(bytes, name);
@@ -225,6 +228,8 @@ export default {
       await smp.imgUpload(img.bytes, (f) => { progress.value = Math.floor(f * 100); });
       appLog("image uploaded to the spare slot", "ok");
 
+      /* auto_flash can have found a node during the upload. */
+      checkNode();
       const st = await smp.imgState();
       const spare = (st.images || []).find(i => !i.active);
       const running = (st.images || []).find(i => i.active);
@@ -260,6 +265,7 @@ export default {
       try {
         imageUploading.value = true;
         await guard("uploading", async () => {
+          checkNode();
           /* Checked here as well as in the template's :disabled, because a
            * disabled button is a hint and this is the actual guarantee. */
           if (boardMismatch.value) {
@@ -296,7 +302,7 @@ export default {
        * template renders any more. */
       connected, busy, error, progress, newest,
       boardMismatch, boardUnknown, deviceBoard, publishedBoards, noBuildForBoard,
-      noImageGroup, NO_OTA_REASON, displayState,
+      noImageGroup, NO_OTA_REASON, nodeBusy, NODE_BUSY, displayState,
       needsConfirm, statusLine, outcome, fmtSize,
       availableVersion, runningVersion, alreadyOnLatest,
       updateNewest, confirm, refreshState,
@@ -335,7 +341,7 @@ export default {
 
         <div class="flash-step">
           <button class="primary"
-                  :disabled="!!busy || !newest || alreadyOnLatest || !!boardMismatch || noImageGroup"
+                  :disabled="!!busy || !newest || alreadyOnLatest || !!boardMismatch || noImageGroup || nodeBusy"
                   :title="noImageGroup ? NO_OTA_REASON : ''"
                   @click="updateNewest">
             {{ busy === "uploading" ? "Uploading…" : "Update over Bluetooth" }}
@@ -356,6 +362,7 @@ export default {
         </div>
 
         <!-- A disabled control says why (notes/web-client.md, UI rules). -->
+        <div class="flash-note warn" v-if="nodeBusy">{{ NODE_BUSY }}</div>
         <div class="flash-note warn" v-if="noImageGroup">{{ NO_OTA_REASON }}</div>
 
         <!-- The index carries an entry per board, so "no build" now has two
