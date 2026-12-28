@@ -87,6 +87,7 @@ void node_rx(const uint8_t *raw, size_t len)
 	}
 	if (f.type == GDFU_PKT_START) {
 		if (open_) {
+			if (f.session_id == sid) seen = sim_uptime();
 			answer(&f, f.session_id == sid ? GDFU_PKT_ACK : GDFU_PKT_NACK,
 			       f.session_id == sid ? confirmed : GDFU_NACK_BUSY);
 			return;

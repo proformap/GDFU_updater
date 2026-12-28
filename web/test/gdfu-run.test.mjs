@@ -67,7 +67,7 @@ function check(name, args, want) {
 const done = { result: RESULT.OK, image: 1, booted: 1 };
 const once = { ...done, attempts: 1, erases: 1 };
 /* Frame types, for cut_type. */
-const { SET_TX_POWER, DATA } = Object.fromEntries([...readFileSync(src("gdfu_frame.h"), "utf8")
+const { SET_TX_POWER, DATA, ACK } = Object.fromEntries([...readFileSync(src("gdfu_frame.h"), "utf8")
   .matchAll(/GDFU_PKT_(\w+)\s*=\s*(\d+)/g)].map((m) => [m[1], m[2]]));
 
 check("an update arrives whole", "", once);
@@ -96,6 +96,20 @@ check("...twice in a row", "cut_at=20 cut_ms=40000 cut_times=2", { ...done, atte
 
 check("Stop during a transfer: the node is free at once", "stop_at=20",
   { stopped: 1, result: -1, free: (v) => v >= 0 && v <= 5000 });
+/* The node hears nothing while it erases: 5.5 s for this size. */
+for (const ms of [0, 100, 3000, 5400]) {
+  check(`Stop ${ms} ms after START, during the erase: free right after it`,
+    `size=259820 stop_ms=${ms}`,
+    { stopped: 1, erases: 1, busy: 0, ms: (v) => v < 9000, free: (v) => v >= 0 && v <= 5000 });
+}
+check("...and with the largest image", "size=802816 stop_ms=100",
+  { stopped: 1, erases: 1, free: (v) => v >= 0 && v <= 5000 });
+check("Stop when no node hears START: over soon after the time an erase takes",
+  "size=259820 deaf_ms=600000 stop_ms=20000", { stopped: 1, erases: 0, ms: (v) => v < 30000 });
+check("...and a second Stop ends that at once", "size=259820 deaf_ms=600000 stop_ms=20000 again_ms=1500",
+  { stopped: 1, erases: 0, ms: (v) => v < 23000 });
+check("START's answer lost for good: ABORT frees the node for the next try",
+  `cut_at=0 cut_ms=76000 cut_type=${ACK}`, { ...done, busy: 0, ms: (v) => v < 90000 });
 
 {
   const failed = [];

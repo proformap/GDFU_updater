@@ -31,7 +31,9 @@ static struct {
 	int loss;           /* random loss, percent of all frames */
 	int seed;
 	int stop_at;        /* the operator stops at this DATA frame */
-} o = { .size = 20000, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1 };
+	int stop_ms;        /* ...or this long after the first START went out */
+	int again_ms;       /* ...and once more, this long after that; 0 = no */
+} o = { .size = 20000, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1, .stop_ms = -1 };
 
 static int64_t s_now = 1;
 static struct app_config s_cfg;
@@ -41,7 +43,7 @@ static int s_final = -1, s_resets, s_data, s_starts, s_busy;
 static struct gdfu_beacon s_row;
 static bool s_row_valid, s_armed, s_session, s_cancel, s_answered;
 static struct gdfu_frame s_sent, s_answer;
-static int64_t s_cut_until, s_deaf_until;
+static int64_t s_cut_until, s_deaf_until, s_stop_at;
 
 static bool lost(int type)
 {
@@ -104,6 +106,7 @@ int gdfu_send(const struct gdfu_frame *f)
 	if (n < 0) abort();
 	if (f->type == GDFU_PKT_START) {
 		s_starts++;
+		if (o.stop_ms >= 0 && !s_stop_at) s_stop_at = s_now + o.stop_ms;
 		s_data = 0;
 		seen = f->sequence;
 	}
@@ -131,8 +134,16 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms, struct gdfu_f
 	int64_t until = s_now + timeout_ms;
 
 	gdfu_send(f);
+	if (s_stop_at > 0 && s_stop_at <= until && !s_cancel) {
+		advance(s_stop_at, &s_answered);
+		if (s_now >= s_stop_at) {
+			s_stop_at = o.again_ms ? s_now + o.again_ms : -1;
+			o.again_ms = 0;
+			dfu_runner_stop();
+		}
+	}
+	if (s_cancel) return -ECANCELED;   /* at once, not at `until` */
 	advance(until, &s_answered);
-	if (s_cancel) return -ECANCELED;
 	if (!s_answered) return -ETIMEDOUT;
 	*reply = s_answer;
 	return 0;
@@ -208,7 +219,8 @@ int main(int argc, char **argv)
 		{ "size", &o.size }, { "cut_at", &o.cut_at }, { "cut_ms", &o.cut_ms },
 		{ "cut_type", &o.cut_type }, { "cut_times", &o.cut_times },
 		{ "deaf_ms", &o.deaf_ms }, { "loss", &o.loss }, { "seed", &o.seed },
-		{ "stop_at", &o.stop_at },
+		{ "stop_at", &o.stop_at }, { "stop_ms", &o.stop_ms },
+		{ "again_ms", &o.again_ms },
 	};
 	for (int i = 1; i < argc; i++) {
 		char *eq = strchr(argv[i], '=');
