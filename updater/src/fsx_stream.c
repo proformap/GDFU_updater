@@ -57,6 +57,7 @@
 #include <string.h>
 
 #include "app.h"
+#include "pairing.h"
 
 LOG_MODULE_REGISTER(fsx_stream, LOG_LEVEL_INF);
 
@@ -143,9 +144,9 @@ BT_GATT_SERVICE_DEFINE(fsx_stream_svc,
 	 */
 	BT_GATT_CHARACTERISTIC(&ctrl_uuid.uuid,
 			       BT_GATT_CHRC_WRITE | BT_GATT_CHRC_NOTIFY,
-			       BT_GATT_PERM_WRITE,
+			       PAIRING_PERM_WRITE | PAIRING_PERM_NOTIFY,
 			       NULL, on_ctrl_write, NULL),
-	BT_GATT_CCC(on_ctrl_ccc, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+	BT_GATT_CCC(on_ctrl_ccc, PAIRING_CCC_PERM),
 
 	/* DATA: write-without-response only. Every ATT WriteCmd payload is
 	 * appended verbatim to the current session's file. No response, no
@@ -153,7 +154,7 @@ BT_GATT_SERVICE_DEFINE(fsx_stream_svc,
 	 */
 	BT_GATT_CHARACTERISTIC(&data_uuid.uuid,
 			       BT_GATT_CHRC_WRITE_WITHOUT_RESP,
-			       BT_GATT_PERM_WRITE,
+			       PAIRING_PERM_WRITE,
 			       NULL, on_data_write, NULL),
 );
 

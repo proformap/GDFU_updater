@@ -31,6 +31,12 @@
  *      that is updated and then left alone, which would otherwise revert on
  *      its next power cycle for no reason.
  *
+ * With pairing (CONFIG_APP_BT_PAIRING) only the first one counts, and only on
+ * a link paired with the PIN. An update needs that link, so an image whose
+ * pairing is broken could not be replaced over the air. It would still
+ * advertise and accept connections, so neither proves anything there. The
+ * price: a device that is updated and left alone reverts at its next reset.
+ *
  * A crash before either point means no confirmation, so the next reset brings
  * back the previous image. That is the behaviour we want and is why nothing
  * here runs from main() directly.
@@ -91,6 +97,11 @@ void selfconfirm_ble_ready(void)
 		done = true;
 		return;
 	}
+	if (IS_ENABLED(CONFIG_APP_BT_PAIRING)) {
+		LOG_WRN("running an unconfirmed image; it stays only if a paired "
+			"client connects before the next reset");
+		return;
+	}
 	LOG_INF("running an unconfirmed image; confirming on the first connection, "
 		"or in %d s if none arrives", SELFCONFIRM_GRACE_MS / 1000);
 	k_work_schedule(&grace_work, K_MSEC(SELFCONFIRM_GRACE_MS));
@@ -103,7 +114,8 @@ void selfconfirm_peer_connected(void)
 	}
 	/* Strongest evidence available, and it arrived early. */
 	k_work_cancel_delayable(&grace_work);
-	confirm_now("a peer connected");
+	confirm_now(IS_ENABLED(CONFIG_APP_BT_PAIRING) ? "a paired client connected"
+						       : "a peer connected");
 }
 
 static void grace_fn(struct k_work *work)

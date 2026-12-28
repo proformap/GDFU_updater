@@ -32,6 +32,9 @@
 #include "battery.h"
 #include "battery_status.h"
 #include "dfu_runner.h"
+#ifdef CONFIG_APP_BT_PAIRING
+#include "pairing.h"
+#endif
 
 LOG_MODULE_REGISTER(app, LOG_LEVEL_INF);
 
@@ -92,9 +95,19 @@ static const struct bt_le_conn_param s_fast_param =
  */
 #define ADV_RETRY_MS 1000
 
+/* With CONFIG_BT_PRIVACY the host would advertise a changing address. Keep the
+ * fixed one, so clients still recognise the board. */
+#ifdef CONFIG_BT_PRIVACY
+#define ADV_PARAM BT_LE_ADV_PARAM(BT_LE_ADV_OPT_CONN | BT_LE_ADV_OPT_USE_IDENTITY, \
+				  BT_GAP_ADV_FAST_INT_MIN_1, \
+				  BT_GAP_ADV_FAST_INT_MAX_1, NULL)
+#else
+#define ADV_PARAM BT_LE_ADV_CONN_FAST_1
+#endif
+
 static int adv_start_raw(void)
 {
-	int rc = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad),
+	int rc = bt_le_adv_start(ADV_PARAM, ad, ARRAY_SIZE(ad),
 				 sd, ARRAY_SIZE(sd));
 	return rc == -EALREADY ? 0 : rc;
 }
@@ -126,6 +139,15 @@ static void adv_restart_fn(struct k_work *work)
 	k_work_reschedule(&s_adv_restart, K_MSEC(ADV_RETRY_MS));
 }
 
+static void request_fast_params(struct bt_conn *conn)
+{
+	int rc = bt_conn_le_param_update(conn, &s_fast_param);
+
+	if (rc && rc != -EALREADY) {
+		LOG_WRN("conn param update rc=%d", rc);
+	}
+}
+
 static void on_connected(struct bt_conn *conn, uint8_t err)
 {
 	if (err) {
@@ -135,8 +157,11 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	LOG_INF("peer connected");
 
 	/* A peer reaching us proves the path any future update would need, so
-	 * this is where a freshly swapped image earns its confirmation. */
-	selfconfirm_peer_connected();
+	 * this is where a freshly swapped image earns its confirmation. With
+	 * pairing that path includes the PIN: see on_security_changed(). */
+	if (!IS_ENABLED(CONFIG_APP_BT_PAIRING)) {
+		selfconfirm_peer_connected();
+	}
 
 	/* A link does not inherit the advertising power. */
 	ble_tx_power_apply_conn(conn, app_config_current()->ble_tx_power);
@@ -146,11 +171,48 @@ static void on_connected(struct bt_conn *conn, uint8_t err)
 	 * start advertising mid-session. */
 	k_work_cancel_delayable(&s_adv_restart);
 
-	int rc = bt_conn_le_param_update(conn, &s_fast_param);
-	if (rc && rc != -EALREADY) {
-		LOG_WRN("conn param update rc=%d", rc);
+	if (!IS_ENABLED(CONFIG_APP_BT_PAIRING)) {
+		request_fast_params(conn);
 	}
 }
+
+#ifdef CONFIG_APP_BT_PAIRING
+/* Usually the client has asked for both already. */
+static void request_fast_link(struct bt_conn *conn)
+{
+	struct bt_conn_info info;
+	int rc = bt_conn_get_info(conn, &info);
+
+	if (rc) {
+		LOG_WRN("conn info rc=%d", rc);
+		return;
+	}
+	if (info.le.phy->tx_phy != BT_GAP_LE_PHY_2M ||
+	    info.le.phy->rx_phy != BT_GAP_LE_PHY_2M) {
+		rc = bt_conn_le_phy_update(conn, BT_CONN_LE_PHY_PARAM_2M);
+		LOG_INF("asked for 2M PHY rc=%d", rc);
+	}
+	if (info.le.data_len->tx_max_len < BT_GAP_DATA_LEN_MAX) {
+		rc = bt_conn_le_data_len_update(conn, BT_LE_DATA_LEN_PARAM_MAX);
+		LOG_INF("asked for long packets rc=%d", rc);
+	}
+}
+
+/* With pairing, only once the link is encrypted: nothing the board asks for
+ * should run into the start of encryption. */
+static void on_security_changed(struct bt_conn *conn, bt_security_t level,
+				enum bt_security_err err)
+{
+	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L2) {
+		request_fast_link(conn);
+		request_fast_params(conn);
+	}
+	/* The level the protected services ask for. */
+	if (err == BT_SECURITY_ERR_SUCCESS && level >= BT_SECURITY_L3) {
+		selfconfirm_peer_connected();
+	}
+}
+#endif
 
 static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 {
@@ -218,16 +280,26 @@ BT_CONN_CB_DEFINE(conn_callbacks) = {
 	.le_param_updated    = on_le_param_updated,
 	.le_phy_updated      = on_le_phy_updated,
 	.le_data_len_updated = on_le_data_len_updated,
+#ifdef CONFIG_APP_BT_PAIRING
+	.security_changed    = on_security_changed,
+#endif
 };
 
 static int bt_ready(void)
 {
+#ifdef CONFIG_APP_BT_PAIRING
+	pairing_store_open();
+#endif
 	int rc = bt_enable(NULL);
 	if (rc) {
 		LOG_ERR("bt_enable rc=%d", rc);
 		return rc;
 	}
 	bt_gatt_cb_register(&gatt_callbacks);
+#ifdef CONFIG_APP_BT_PAIRING
+	pairing_store_load();
+	(void)pairing_init();
+#endif
 	rc = adv_start_raw();
 	if (rc) {
 		/* Not fatal: auto_flash and the rest still work, and the retry

@@ -111,7 +111,7 @@ enum fsx_mgmt_cmd {
 
 	/* READ {} — what this build is and can do.
 	 *
-	 *   rsp: { "app":tstr, "transports":uint }
+	 *   rsp: { "app":tstr, "transports":uint, "paired":uint? }
 	 *
 	 * `app` is FSX_MGMT_APP_ID: which application this is. This firmware
 	 * and its parent, Drone MeshCore Updater, share the SMP service, the
@@ -122,6 +122,11 @@ enum fsx_mgmt_cmd {
 	 *
 	 * `transports` is a bitmask of enum fw_transport_id. It exists so the
 	 * client does not keep its own copy of the transport table.
+	 *
+	 * `paired` is how many devices are paired. Only firmware with Bluetooth
+	 * pairing (CONFIG_APP_BT_PAIRING) sends it, and that firmware answers
+	 * nobody else. So it also says that this link is protected; without it,
+	 * the link is open to anyone nearby.
 	 */
 	FSX_MGMT_ID_CAPS        = 8,
 
@@ -196,6 +201,18 @@ enum fsx_mgmt_cmd {
 	 * connect and on a timer, not per progress notification.
 	 */
 	FSX_MGMT_ID_BATTERY     = 11,
+
+	/* FORGET (write): forget every paired device, the caller included. The
+	 * ID is this project's choice, not the parent's; 12 and 13 are left
+	 * free for a power-off and for the keys of protected targets.
+	 *
+	 *   req: {}   rsp: {}
+	 *
+	 * The answer comes first, then the link closes. Each phone or computer
+	 * has to forget the updater too before it can pair again. ENOTSUP on
+	 * firmware without pairing, and on firmware older than this command.
+	 */
+	FSX_MGMT_ID_FORGET      = 14,
 };
 
 /* Directory entry type constants used in `list` response. */

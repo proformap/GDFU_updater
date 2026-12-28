@@ -131,7 +131,7 @@ export function describeSmpError(group, cmd, body) {
 export const OS_ID  = { ECHO: 0, RESET: 5, INFO: 7 };
 export const FSX_ID = {
   LIST: 0, MKDIR: 1, RMDIR: 2, MOVE: 3, STATVFS: 4, TRIGGER_DFU: 5, STOP_DFU: 6,
-  INSPECT: 7, CAPS: 8, SCAN: 9, SUBMIT_PIN: 10, BATTERY: 11,
+  INSPECT: 7, CAPS: 8, SCAN: 9, SUBMIT_PIN: 10, BATTERY: 11, FORGET: 14,
 };
 
 /* enum battery_source in updater/src/battery.h. Bare ints on the wire, so a
