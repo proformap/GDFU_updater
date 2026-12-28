@@ -56,8 +56,8 @@
  * worker that deleted every key it did not recognise would wipe the other
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
-const CACHE = "gdfu-updater-v22";
-const SHELL_DIGEST = "61d6f1496fd0b028";
+const CACHE = "gdfu-updater-v23";
+const SHELL_DIGEST = "d10198ab59813a23";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,

@@ -118,7 +118,49 @@ const GRP_ERR = {
       "to the one already running, so there is nothing to swap",
     "active slot not known",
   ],
+  /* enum fs_mgmt_err_code_t, fs_mgmt.h, also in enum order and asserted
+   * against the header by fsx-mgmt.test.mjs. */
+  [8 /* FS */]: [
+    "ok",
+    "unknown error",
+    "invalid file name",
+    "no such file",
+    "that is a directory",
+    "the file could not be opened",
+    "seek failed",
+    "read failed",
+    "truncate failed",
+    "delete failed",
+    "write failed",
+    "invalid offset",
+    "offset is past the end of the file",
+    "no such checksum type",
+    "no such mount point",
+    "the file system is read-only",
+    "the file is empty",
+    "the file could not be closed",
+  ],
+  /* Our own group: a positive errno, as Zephyr numbers them. */
+  [64 /* FSX */]: {
+    2: "no such file or directory",
+    5: "input/output error",
+    16: "busy",
+    17: "already exists",
+    22: "invalid argument",
+    28: "no space left",
+    90: "the directory is not empty",
+    134: "not supported",
+  },
 };
+/* FS_MGMT_ERR_FILE_NOT_FOUND */
+export const FS_ERR_NOT_FOUND = 3;
+
+/* Is this answer a refusal? There are two forms: a bare `rc`, and from
+ * protocol version 1 on `err: { group, rc }` **without** an `rc` next to it.
+ * Only the first was looked at once, and reading a file that was gone then
+ * gave an empty file instead of an error. */
+export const isSmpError = (body) =>
+  !!body && typeof body === "object" && (!!body.rc || !!body.err?.rc);
 
 /* Human-readable text for an SMP failure. `body.err` is `{ group, rc }`. */
 export function describeSmpError(group, cmd, body) {
@@ -126,8 +168,9 @@ export function describeSmpError(group, cmd, body) {
   const g = body?.err?.group;
   const grc = body?.err?.rc;
   const specific = (g !== undefined && GRP_ERR[g]?.[grc]) || null;
-  const generic = MGMT_ERR[rc] ?? `rc=${rc}`;
-  const detail = specific ? `${specific} (${generic})` : generic;
+  const generic = rc === undefined ? null : MGMT_ERR[rc] ?? `rc=${rc}`;
+  const detail = specific && generic ? `${specific} (${generic})`
+    : specific ?? generic ?? `error ${grc}`;
   return `${detail} [group ${group}, cmd ${cmd}]`;
 }
 export const OS_ID  = { ECHO: 0, RESET: 5, INFO: 7 };
@@ -514,7 +557,7 @@ export class SmpClient extends EventTarget {
     clearTimeout(p.timeout);
     try {
       const body = CBOR.decode(payload);
-      if (body && typeof body === "object" && "rc" in body && body.rc !== 0) {
+      if (isSmpError(body)) {
         const err = new Error(describeSmpError(hdr.group, hdr.cmd, body));
         err.rc = body.rc;
         err.groupRc = body.err?.rc;
@@ -681,8 +724,7 @@ export class SmpClient extends EventTarget {
    * SESSION_KEY would ignore the flag and send the update unsealed, so it is
    * asked first and refused here.
    *
-   * Rejects when the run did not start. The device says so in `err`, which
-   * request() does not look at. */
+   * Rejects when the run did not start. */
   async fsxTriggerDfu(path, addr = "", withKey = false) {
     const req = { path };
     if (addr) req.addr = addr;
@@ -695,13 +737,14 @@ export class SmpClient extends EventTarget {
       }
       req.key = true;
     }
-    const r = await this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.TRIGGER_DFU, req);
-    if (r?.err) {
-      throw new Error(r.err.rc === ERRNO_EBUSY
+    try {
+      return await this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.TRIGGER_DFU, req);
+    } catch (e) {
+      if (e.groupRc === undefined) throw e;
+      throw new Error(e.groupRc === ERRNO_EBUSY
         ? "the updater is busy with another run"
-        : `the updater did not start (error ${r.err.rc})`);
+        : `the updater did not start: ${e.message}`);
     }
-    return r;
   }
   /* Is a run waiting for session keys? Resolves to null, or to
    * `{ id, challenge, fingerprint }` with the last two as targetAuth() has
