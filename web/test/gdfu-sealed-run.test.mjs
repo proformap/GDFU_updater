@@ -139,6 +139,23 @@ check("Stop during a transfer: the node is free at once", "stop_at=20",
   { stopped: 1, result: -1, free: (v) => v >= 0 && v <= 5000 });
 check("Stop right after START: free at once too", "stop_at=0",
   { stopped: 1, erases: 1, free: (v) => v >= 0 && v <= 5000 });
+/* The node hears nothing while it erases: 5.5 s for this size. */
+for (const [who, key] of [["with a key", ""], ["without a key", "with_key=0 node_key=0 "]]) {
+  for (const ms of [0, 100, 3000, 5400]) {
+    check(`Stop ${ms} ms after START, during the erase, ${who}: free right after it`,
+      `${key}size=259820 stop_ms=${ms}`,
+      { stopped: 1, erases: 1, busy: 0, nack16: 0, ms: (v) => v < 9000,
+        free: (v) => v >= 0 && v <= 5000 });
+  }
+  check(`...and with the largest image, ${who}`, `${key}size=802816 stop_ms=100`,
+    { stopped: 1, erases: 1, free: (v) => v >= 0 && v <= 5000 });
+  check(`Stop when no node hears START, ${who}: over soon after the time an erase takes`,
+    `${key}size=259820 deaf_ms=600000 stop_ms=20000`,
+    { stopped: 1, erases: 0, ms: (v) => v < 30000 });
+  check(`...and a second Stop ends that at once, ${who}`,
+    `${key}size=259820 deaf_ms=600000 stop_ms=20000 again_ms=1500`,
+    { stopped: 1, erases: 0, ms: (v) => v < 23000 });
+}
 check("Stop while waiting for keys", "stop_wait=1", { stopped: 1, starts: 0 });
 
 {

@@ -41,11 +41,13 @@ static struct {
 	int loss;           /* random loss, percent of all frames */
 	int seed;
 	int stop_at;        /* the operator stops at this DATA frame; 0 = START */
+	int stop_ms;        /* ...or this long after the first START went out */
+	int again_ms;       /* ...and once more, this long after that; 0 = no */
 	int stop_wait;      /* ... or while the run waits for keys */
 	int flash_fail;     /* the node's flash fails at this image write, once */
 	int forge;          /* a forged beacon says that the node has no key */
 } o = { .with_key = 1, .node_key = 1, .client = -1, .think = 300, .size = 20000,
-	.dat = 14, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1 };
+	.dat = 14, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1, .stop_ms = -1 };
 
 static int64_t s_now = 1;
 static struct app_config s_cfg;
@@ -56,7 +58,7 @@ static int s_plain, s_busy, s_nack16;
 static struct gdfu_beacon s_row;
 static bool s_row_valid, s_armed, s_session, s_cancel, s_answered;
 static struct gdfu_frame s_sent, s_answer;
-static int64_t s_cut_until, s_deaf_until;
+static int64_t s_cut_until, s_deaf_until, s_stop_at;
 
 static bool lost(int type)
 {
@@ -163,6 +165,7 @@ int gdfu_send(const struct gdfu_frame *f)
 	if (n < 0) abort();
 	if (f->type == GDFU_PKT_START) {
 		s_starts++;
+		if (o.stop_ms >= 0 && !s_stop_at) s_stop_at = s_now + o.stop_ms;
 		s_data = 0;
 		seen = f->sequence;
 		s_plain += f->length != GDFU_SEAL_START_LEN;
@@ -192,8 +195,16 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms, struct gdfu_f
 	int64_t until = s_now + timeout_ms;
 
 	gdfu_send(f);
+	if (s_stop_at > 0 && s_stop_at <= until && !s_cancel) {
+		advance(s_stop_at, &s_answered);
+		if (s_now >= s_stop_at) {
+			s_stop_at = o.again_ms ? s_now + o.again_ms : -1;
+			o.again_ms = 0;
+			dfu_runner_stop();
+		}
+	}
+	if (s_cancel) return -ECANCELED;   /* at once, not at `until` */
 	advance(until, &s_answered);
-	if (s_cancel) return -ECANCELED;
 	if (!s_answered) return -ETIMEDOUT;
 	*reply = s_answer;
 	return 0;
@@ -285,6 +296,7 @@ int main(int argc, char **argv)
 		{ "deaf_ms", &o.deaf_ms },
 		{ "cut_data_only", &o.cut_data_only }, { "cut_times", &o.cut_times },
 		{ "loss", &o.loss }, { "seed", &o.seed }, { "stop_at", &o.stop_at },
+		{ "stop_ms", &o.stop_ms }, { "again_ms", &o.again_ms },
 		{ "stop_wait", &o.stop_wait }, { "flash_fail", &o.flash_fail }, { "forge", &o.forge },
 	};
 	for (int i = 1; i < argc; i++) {
