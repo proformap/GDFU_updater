@@ -4,11 +4,14 @@
  */
 
 #include "gdfu.h"
+#include "dfu_status.h"
+#include "link_meter.h"
 #include "sx1262_gfsk.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
 LOG_MODULE_REGISTER(gdfu, LOG_LEVEL_INF);
@@ -236,7 +239,7 @@ static void listen_thread(void *a, void *b, void *c)
 		}
 
 		int8_t rssi = 0;
-		int n = sx1262_gfsk_recv(buf, sizeof(buf), LISTEN_SLICE_MS, &rssi);
+		int n = sx1262_gfsk_recv(buf, sizeof(buf), LISTEN_SLICE_MS, &rssi, NULL);
 
 		if (n == -EIO) {
 			/* The reference proxy reports a receiver going deaf
@@ -318,9 +321,141 @@ bool gdfu_survey_active(void)
 	return survey_alive();
 }
 
+/* ---- Signal during a session --------------------------------------------- */
+
+/*
+ * The web client gets every value. The log goes to flash, and each batch of
+ * lines costs an erased block there, so it gets one line in this time. A
+ * detailed run logs every value, several to a line.
+ */
+#define LINK_LOG_S      10
+#define LINK_LOG_VALUES 5
+
+/* Only touched by the thread that holds the session. */
+static struct link_meter s_meter;
+static uint32_t s_last_seq;
+static bool     s_sent_any;
+static char     s_link_line[160];
+static size_t   s_link_len;
+static unsigned s_link_values;
+static bool     s_detailed;
+static uint16_t s_line_from;            /* the window the open line began with */
+static struct link_sum s_line, s_whole; /* that line, and the session */
+
+static void link_log_flush(void)
+{
+	if (s_link_values && s_detailed) {
+		LOG_INF("link %s", s_link_line);
+	} else if (s_link_values) {
+		link_sum_text(&s_line, s_link_line, sizeof(s_link_line));
+		LOG_INF("link %u s: %s, %u resends", s_line_from / s_meter.rate,
+			s_link_line, s_line.resends);
+	}
+	memset(&s_line, 0, sizeof(s_line));
+	s_link_len = 0;
+	s_link_values = 0;
+}
+
+static void link_log(const struct link_sample *v)
+{
+	if (!s_detailed) {
+		if (s_link_values++ == 0) {
+			s_line_from = v->at;
+		}
+		if ((uint16_t)(v->at - s_line_from) + 1u >= LINK_LOG_S * s_meter.rate) {
+			link_log_flush();
+		}
+		return;
+	}
+
+	char *p = &s_link_line[s_link_len];
+	size_t room = sizeof(s_link_line) - s_link_len;
+	int n = 0;
+
+	if (s_link_values == 0) {
+		unsigned tenths = v->at * 10u / s_meter.rate;
+
+		n = snprintf(p, room, "%u.%u s:", tenths / 10u, tenths % 10u);
+	}
+	if (v->answers) {
+		n += snprintf(p + n, room - n, " %d/%d/%d", v->min, v->avg, v->max);
+	} else if (v->noise) {
+		n += snprintf(p + n, room - n, " n%d/%d", v->noise, v->noise_max);
+	} else {
+		n += snprintf(p + n, room - n, " -");
+	}
+	if (v->resends) {
+		n += snprintf(p + n, room - n, "r%u", v->resends);
+	}
+	s_link_len += n;
+	if (++s_link_values == LINK_LOG_VALUES) {
+		link_log_flush();
+	}
+}
+
+static void link_value(const struct link_sample *v)
+{
+	dfu_status_link(v, s_meter.rate);
+	link_log(v);
+}
+
+static void link_tick(void)
+{
+	struct link_sample v;
+
+	if (link_meter_tick(&s_meter, dfu_status_elapsed_ms(), &v)) {
+		link_value(&v);
+	}
+}
+
+static void link_noise(int8_t dbm)
+{
+	link_meter_noise(&s_meter, dbm);
+	link_sum_noise(&s_line, dbm);
+	link_sum_noise(&s_whole, dbm);
+}
+
+static void link_begin(uint8_t rate, bool detailed)
+{
+	link_meter_init(&s_meter, rate);
+	s_sent_any = false;
+	s_detailed = detailed;
+	s_link_len = 0;
+	s_link_values = 0;
+	memset(&s_line, 0, sizeof(s_line));
+	memset(&s_whole, 0, sizeof(s_whole));
+	if (s_meter.rate && !detailed) {
+		LOG_INF("link: every %d s, weakest/average/strongest answer",
+			LINK_LOG_S);
+	} else if (s_meter.rate) {
+		LOG_INF("link: %u a second, weakest/average/strongest dBm of the "
+			"answers; n = average/peak noise when none came; r = resends",
+			s_meter.rate);
+	}
+}
+
+static void link_end(void)
+{
+	struct link_sample v;
+
+	if (link_meter_flush(&s_meter, &v)) {
+		link_value(&v);
+	}
+	link_log_flush();
+}
+
 /* ---- Sessions ---------------------------------------------------------- */
 
-int gdfu_session_begin(const struct app_config *cfg)
+void gdfu_session_signal(char *buf, size_t len)
+{
+	if (s_meter.rate) {
+		link_sum_text(&s_whole, buf, len);
+	} else {
+		snprintf(buf, len, "not measured");
+	}
+}
+
+int gdfu_session_begin(const struct app_config *cfg, bool detailed)
 {
 	uint32_t hz = gdfu_profile_hz(cfg->gdfu_profile);
 
@@ -343,6 +478,8 @@ int gdfu_session_begin(const struct app_config *cfg)
 		k_mutex_unlock(&s_radio);
 		atomic_clear(&s_session);
 		k_sem_give(&s_wake);
+	} else {
+		link_begin(cfg->link_rate, detailed);
 	}
 	return rc;
 }
@@ -383,6 +520,7 @@ void gdfu_radio_off(void)
 
 void gdfu_session_end(void)
 {
+	link_end();
 	sx1262_gfsk_sleep();
 	s_radio_configured = false;
 	k_mutex_unlock(&s_radio);
@@ -411,6 +549,16 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms,
 	if (atomic_get(&s_cancel)) {
 		return -ECANCELED;
 	}
+	const bool measure = s_meter.rate != 0;
+
+	const bool resend = s_sent_any && f->sequence == s_last_seq;
+
+	link_tick();
+	link_meter_sent(&s_meter, f->type == GDFU_PKT_START, resend);
+	s_line.resends += resend;
+	s_sent_any = true;
+	s_last_seq = f->sequence;
+
 	int rc = gdfu_send(f);
 
 	if (rc) {
@@ -434,7 +582,12 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms,
 		 * swallowed and cost up to a START window (15 s+). Re-arming RX
 		 * every 200 ms costs nothing — a frame in flight completes
 		 * within one slice. */
-		int n = sx1262_gfsk_recv(raw, sizeof(raw), (uint32_t)MIN(left, 200), NULL);
+		int8_t dbm = 0;
+		int n = sx1262_gfsk_recv(raw, sizeof(raw), (uint32_t)MIN(left, 200),
+					 measure ? &dbm : NULL,
+					 measure ? link_noise : NULL);
+
+		link_tick();
 
 		if (n == -EAGAIN || n == -ECANCELED) {
 			continue;   /* the loop head decides: deadline or stop */
@@ -446,13 +599,20 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms,
 			continue;
 		}
 		/* Not noted into the table even when it is another target's
-		 * beacon: this receive does not ask for RSSI (one SPI round trip
-		 * per frame, mid-transfer), and a row with a made-up signal
-		 * would be the strongest one in a later search. */
+		 * beacon: with link_rate 0 this receive does not ask for RSSI,
+		 * and a row with a made-up signal would be the strongest one in
+		 * a later search. */
 		if ((reply->type == GDFU_PKT_ACK || reply->type == GDFU_PKT_NACK) &&
 		    reply->target_id == f->target_id &&
 		    reply->session_id == f->session_id &&
 		    reply->sequence == f->sequence) {
+			link_meter_answer(&s_meter, dbm);
+			/* START's answer comes at the target's own power, so
+			 * in an average it would look like a better link. */
+			if (f->type != GDFU_PKT_START) {
+				link_sum_answer(&s_line, dbm);
+				link_sum_answer(&s_whole, dbm);
+			}
 			return 0;
 		}
 		/* A late answer to an earlier frame, or another session's

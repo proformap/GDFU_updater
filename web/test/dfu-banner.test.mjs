@@ -91,7 +91,7 @@ const t = (name, ok, extra = "") => {
  * dfu-status.test.mjs is what proves the format matches the firmware. */
 function payload({
   state = STATE.UPLOADING, percent = 0, result = RESULT.NONE, attempt = 1,
-  retries = 5, sent = 0, total = 0, elapsedMs = 0, target = "", file = "",
+  retries = 5, sent = 0, total = 0, elapsedMs = 0, target = "", file = "", link = [],
 } = {}) {
   const enc = new TextEncoder();
   const name = enc.encode(target), bundleName = enc.encode(file);
@@ -104,7 +104,7 @@ function payload({
   dv.setUint32(16, elapsedMs, true);
   b.set(name, HEADER_LEN);
   b.set(bundleName, HEADER_LEN + name.length);
-  return Array.from(b);
+  return [...b, ...(link.length ? [1, link.length, ...link.flat().map((v) => v & 0xff)] : [])];
 }
 
 const feed = async (o) => { w.__dfuTest.feed(payload(o)); await wait(60); };
@@ -271,6 +271,69 @@ t("a failure keeps the percentage it reached",
 
 await feed({ state: STATE.UPLOADING, percent: 10, sent: 1, total: 100, attempt: 1, retries: 5 });
 t("an active run cannot be dismissed", !banner()?.querySelector(".dfu-dismiss"));
+
+/* --- the signal of the link ----------------------------------------------- */
+{
+  /* at min avg max noise peak answers resends flags */
+  const heard = (at, dbm) => [at & 255, at >> 8, dbm - 2, dbm, dbm + 1, 0, 0, 17, 0, 0];
+  const quiet = (at, flags = 0) => [at & 255, at >> 8, 0, 0, 0, -110, -104, 0, 2, flags];
+  const spark = () => d.querySelector(".link-spark");
+  const now = () => spark()?.querySelector(".link-now")?.textContent;
+  const up = (sec, link, o = {}) => feed({ state: STATE.UPLOADING, percent: 40, sent: 100, total: 254,
+    elapsedMs: sec * 1000, link, ...o });
+
+  /* The page's clock, moved along with the device's. */
+  const realNow = w.Date.now, zero = realNow.call(w.Date);
+  const at = (sec) => { w.Date.now = () => zero + sec * 1000; };
+
+  await feed({ state: STATE.IDLE });
+  at(0); await feed({ state: STATE.SCANNING });
+  t("no signal shown before there is one", !spark());
+  await feed({ state: STATE.STARTING, elapsedMs: 2000, link: [quiet(0, 1), quiet(1, 1)] });
+  t("waiting for START is not called a silence", now() === "no answer yet", now());
+  await up(6, [heard(4, -90), heard(5, -91)]);
+  t("the level is shown", now() === "−91 dBm", now());
+  t("the button says what it does", /Signal −91 dBm\. Show the graph/.test(spark().getAttribute("aria-label")));
+  t("a level a second is not read out", spark().getAttribute("aria-live") === "off");
+  t("the large graph is closed at first", !d.querySelector(".link-chart"));
+  click(spark()); await wait(60);
+  t("a tap opens it", !!d.querySelector(".link-chart") && spark().getAttribute("aria-expanded") === "true");
+  await up(11, [quiet(6), quiet(7), quiet(8), quiet(9), quiet(10)]);
+  t("a silence is counted", now() === "no answer 5 s", now());
+  const sum = () => d.querySelector(".link-sum").textContent;
+  t("the summary has the figures",
+    /weakest −93 · average −9[01] · strongest −89 dBm · longest silence 5 s · 10 resent/.test(sum()), sum());
+  t("the noise has a legend once there is some", /Noise on the channel/.test(text()));
+  t("nothing in the drawing is broken",
+    !/NaN|Infinity|undefined/.test(d.querySelector(".link-chart").innerHTML + spark().innerHTML));
+  /* A page that slept gets its values late. That is no new run. */
+  at(60); await up(12, [heard(11, -90)]);
+  t("values that arrive late still belong to the run", /weakest −93/.test(sum()), sum());
+  await feed({ state: STATE.COOLDOWN, elapsedMs: 13000 });
+  t("between attempts there is no level, and the graph stays", now() === "Signal" && !!d.querySelector(".link-chart"));
+
+  /* The updater goes on without the page. */
+  w.__dfuTest.drop(); await wait(60); at(31);
+  await up(31, [heard(29, -88), heard(30, -88)]);
+  t("after a lost connection the same run goes on", /weakest −93/.test(sum()), sum());
+  await feed({ state: STATE.DONE, result: RESULT.OK, percent: 100, sent: 254, total: 254, elapsedMs: 32000,
+    link: [heard(31, -87)] });
+  t("the graph stays with the result", !!d.querySelector(".link-chart") && now() === "Signal");
+  at(40); await up(2, [heard(1, -70)]);
+  t("a new run starts empty", /weakest −72 · average −70/.test(sum()), sum());
+  click(spark()); await wait(60);
+  t("a second tap closes it", !d.querySelector(".link-chart"));
+  w.__dfuTest.drop(); await wait(60); at(200);
+  await up(50, [heard(49, -60)]);
+  click(spark()); await wait(60);
+  t("another run found after a lost connection starts empty", /weakest −62/.test(sum()), sum());
+  click(spark());
+  await feed({ state: STATE.IDLE });
+  await feed({ state: STATE.FAILED, result: RESULT.TIMEOUT, elapsedMs: 90000, link: [quiet(88), quiet(89)] });
+  w.Date.now = realNow;
+  t("the last seconds of a run nobody here saw are not drawn", !spark());
+  await feed({ state: STATE.UPLOADING, percent: 10, sent: 1, total: 100, attempt: 1, retries: 5 });
+}
 
 /* --- the way through to the log ----------------------------------------- */
 

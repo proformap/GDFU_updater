@@ -50,6 +50,12 @@ if(CONFIG_APP_UI)
 endif()
 
 target_sources_ifdef(CONFIG_APP_BT_PAIRING app PRIVATE src/pairing.c)
+if(CONFIG_APP_FREEZE_WATCH)
+  target_sources(app PRIVATE src/freeze_watch.c)
+  # Kernel-private: the interrupt stack and what the interrupt entry saves.
+  set_source_files_properties(src/freeze_watch.c PROPERTIES INCLUDE_DIRECTORIES
+    "${ZEPHYR_BASE}/kernel/include;${ZEPHYR_BASE}/arch/xtensa/include")
+endif()
 
 # The ESP32-S3 Bluetooth driver (hal_espressif, esp32c3/bt.c) sets up the
 # controller functions for encryption and others only if these names are
@@ -72,7 +78,7 @@ target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_TFT app PRIVATE src/display_mono_tf
 target_sources_ifdef(CONFIG_APP_DISPLAY_MONO_SCALE app PRIVATE src/display_mono_scale.c)
 
 # Boards with an enabled semtech,sx1262 node (CONFIG_APP_GDFU in Kconfig).
-# gdfu_frame.c and gdfu_seal.c carry no Zephyr headers so the host tests can
+# gdfu_frame.c, gdfu_seal.c and link_meter.c carry no Zephyr headers so the host tests can
 # compile them.
 if(CONFIG_APP_GDFU)
   target_sources(app PRIVATE
@@ -81,6 +87,7 @@ if(CONFIG_APP_GDFU)
     src/gdfu_keys.c
     src/sx1262_gfsk.c
     src/gdfu.c
+    src/link_meter.c
     src/transport_gdfu.c
   )
 endif()

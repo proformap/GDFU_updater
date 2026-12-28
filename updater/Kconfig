@@ -10,6 +10,21 @@ config CHARACTER_FRAMEBUFFER_USE_DEFAULT_FONTS
 
 source "Kconfig.zephyr"
 
+config APP_FREEZE_WATCH
+	bool "Notice a hang, keep where it was, and restart"
+	depends on SOC_SERIES_ESP32S3
+	select WATCHDOG
+	select REBOOT
+	help
+	  src/freeze_watch.c. For finding a hang seen once on a Heltec V3 in an
+	  update over a weak link. Set in that board's .conf only.
+
+config APP_FREEZE_TEST
+	bool "Hang on purpose twice after the start"
+	depends on APP_FREEZE_WATCH
+	help
+	  To check that the above works. Never in a build for use.
+
 config APP_GDFU
 	bool "GDFU transport: Nordic DFU over a GFSK SX1262 link"
 	default y

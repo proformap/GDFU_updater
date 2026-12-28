@@ -98,7 +98,12 @@ size_t gdfu_table_get(struct gdfu_beacon *out, size_t max, size_t off, size_t *t
 
 /* Park the listener and take the radio, configured for `cfg`'s profile and
  * power. 0, or a negative errno if the radio would not come up. */
-int  gdfu_session_begin(const struct app_config *cfg);
+/* `detailed`: log every value, not a line every ten seconds. */
+int  gdfu_session_begin(const struct app_config *cfg, bool detailed);
+/* The signal of this session so far, START's answer left out because the
+ * target sends that at its own power. "not measured" with link_rate 0. Before
+ * gdfu_session_end(). */
+void gdfu_session_signal(char *buf, size_t len);
 void gdfu_session_end(void);
 
 /* Send `f` and wait for the target's ACK or NACK to it: same target, same

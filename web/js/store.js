@@ -6,7 +6,7 @@
  * Web Bluetooth stack. State that the UI renders is mirrored into refs here.
  */
 
-import { reactive, ref, computed, watch } from "./vue.js";
+import { reactive, ref, shallowRef, computed, watch } from "./vue.js";
 import { SmpClient, SURVEY_KIND, foreignAppReason } from "./lib/smp-client.js";
 import { parseNodeKey, keyFingerprint, isUsableFingerprint, nodeIdOf } from "./lib/node-key.js";
 import { KeySession } from "./lib/key-session.js";
@@ -26,6 +26,7 @@ import { isLogPath } from "./lib/log-file.js";
 import { PHASE, connectProblem, watchPin } from "./lib/pairing.js";
 import { SerialLink, webSerialAvailable } from "./lib/serial.js";
 import { isSeen, markSeen } from "./lib/seen-result.js";
+import { addLink } from "./lib/link-signal.js";
 import { DisplayLock } from "./lib/display-lock.js";
 import { idleStatus, STATE as DFU_STATE }
   from "./lib/dfu-status.js";
@@ -169,6 +170,35 @@ function refuseNodeBusy(what) {
 /* Bytes/s, derived here rather than on the device: the firmware would have to
  * carry a second clock to report it, and the client already sees every sample. */
 export const dfuRate = ref(0);
+/* The signal over the current run, or the last one (lib/link-signal.js).
+ * Replaced on every new value, never changed in place. */
+export const linkHistory = shallowRef([]);
+/* That run: when it began by this clock, and what it is about. For the way back
+ * from a lost connection: the updater goes on without us, and the graph then
+ * only has a hole. */
+let linkRun = { began: 0, about: "" };
+function sameLinkRun(next, prev) {
+  /* While connected the device's own clock is enough, and better: values can
+   * reach a page that was asleep long after they were sent. */
+  if (prev.state !== DFU_STATE.IDLE) return !prev.terminal && next.elapsedMs >= prev.elapsedMs;
+  return Math.abs(Date.now() - next.elapsedMs - linkRun.began) < 10000;
+}
+function noteLink(next, prev) {
+  const about = `${next.target}|${next.file}`;
+  if (next.active) {
+    if (!sameLinkRun(next, prev)) {
+      linkHistory.value = [];
+      linkRun.began = Date.now() - next.elapsedMs;
+    }
+    linkRun.about = about;
+  } else if (!next.terminal || about !== linkRun.about || !linkHistory.value.length) {
+    /* Stopped, or the result of a run this page did not see: its last seconds
+     * alone would pass for the whole of it. */
+    linkHistory.value = [];
+    return;
+  }
+  linkHistory.value = addLink(linkHistory.value, next.link, next.elapsedMs);
+}
 
 export const progress = reactive({
   shown: false,
@@ -265,6 +295,7 @@ smp.addEventListener("dfustatus", (e) => {
         next.ok ? "ok" : "err");
   }
 
+  noteLink(next, prev);
   dfuStatus.value = next;
 
   if (!next.active) {
@@ -1041,11 +1072,11 @@ export function backToNodes() {
 }
 
 /* Start an update of a node without a key. Throws with a sentence for the form. */
-export async function startWithoutKey() {
+export async function startWithoutKey(detailed = false) {
   const p = keyPrompt.value;
   if (!p) return;
   try {
-    await smp.fsxTriggerDfu(p.path, p.addr);
+    await smp.fsxTriggerDfu(p.path, p.addr, false, detailed);
   } catch (e) {
     log(`DFU trigger: ${e.message}`, "err");
     throw new Error(`The update did not start: ${e.message}.`);
@@ -1056,7 +1087,7 @@ export async function startWithoutKey() {
 
 /* Check the key, then start the run or answer the one that waits. Throws with
  * a sentence for the form, and holds no key then. */
-export async function submitNodeKey(text) {
+export async function submitNodeKey(text, detailed = false) {
   const p = keyPrompt.value;
   if (!p) return;
   const key = parseNodeKey(text);
@@ -1081,7 +1112,7 @@ export async function submitNodeKey(text) {
   }
   try {
     /* Held before this, because the board can ask before its answer is here. */
-    await smp.fsxTriggerDfu(p.path, p.addr, true);
+    await smp.fsxTriggerDfu(p.path, p.addr, true, detailed);
   } catch (e) {
     forgetNodeKey();
     log(`DFU trigger: ${e.message}`, "err");
