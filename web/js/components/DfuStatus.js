@@ -1,5 +1,5 @@
-import { ref, computed, watch } from "../vue.js";
-import { dfuStatus, dfuRate, openLogView, stopDfu, stopping } from "../store.js";
+import { computed } from "../vue.js";
+import { dfuStatus, dfuRate, openLogView, stopDfu, stopping, resultSeen, dismissResult } from "../store.js";
 import { STATE } from "../lib/dfu-status.js";
 import Icon from "./Icon.js";
 
@@ -17,7 +17,8 @@ import Icon from "./Icon.js";
  *   - **It is not dismissible while a run is active.** Its whole job is to be
  *     the thing you cannot miss; a hidden progress banner is a status line
  *     nobody reads. Terminal states get an × because a "Complete" that never
- *     goes away is just clutter.
+ *     goes away is just clutter. A success is shown once (store.js,
+ *     resultSeen), a failure until it is dismissed.
  *
  *   - **It offers the log rather than containing detail.** Steps, retries and
  *     per-packet timing are all in the device log, which has a viewer already.
@@ -27,19 +28,9 @@ export default {
   name: "DfuStatus",
   components: { Icon },
   setup() {
-    const dismissed = ref(false);
-
-    /* A new run un-dismisses: the × applies to the result you dismissed, not
-     * to the feature. */
-    watch(() => dfuStatus.value.state, (state, prev) => {
-      if (state !== prev && state !== STATE.IDLE && !dfuStatus.value.terminal) {
-        dismissed.value = false;
-      }
-    });
-
     const s = dfuStatus;
     const show = computed(() =>
-      s.value.state !== STATE.IDLE && !(s.value.terminal && dismissed.value));
+      s.value.state !== STATE.IDLE && !(s.value.terminal && resultSeen.value));
 
     /* A handshake of unknown duration gets the sweeping bar — one sitting at
      * 0% through a 6 s scan reads as "stuck" rather than "busy". Everything
@@ -107,7 +98,7 @@ export default {
 
     return {
       status: s, show, determinate, barPercent, tone, detail, subject,
-      dismissed, openLog, logLabel, logTitle, STATE, stopDfu, stopping,
+      dismissResult, openLog, logLabel, logTitle, STATE, stopDfu, stopping,
     };
   },
   template: /* html */ `
@@ -127,7 +118,7 @@ export default {
                 aria-label="Stop">
           <Icon name="stop_circle"/><span class="label">Stop</span>
         </button>
-        <button v-if="status.terminal" class="dfu-dismiss" @click="dismissed = true"
+        <button v-if="status.terminal" class="dfu-dismiss" @click="dismissResult"
                 title="Dismiss" aria-label="Dismiss">&times;</button>
       </div>
 
