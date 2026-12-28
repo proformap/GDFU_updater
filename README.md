@@ -170,6 +170,7 @@ do I find it?** on the page and press **Show the code from USB**, then press
 |---|---|
 | Wrong code, or the window was cancelled | Press **Connect** again. There is a new code. |
 | Refused without a window | The updater no longer knows this device. Forget the updater in the Bluetooth settings of your phone or computer, then connect again. |
+| The updater is not in the list, though it is on | It may still be connected to another device, or to this computer after it was asleep. Press **Connect again** if the page offers it. Otherwise quit the browser completely, not only the tab. |
 | A phone or computer should lose access | **Forget devices** on the page, or **Paired devices** on the updater's display. This forgets all of them. |
 
 The updater remembers up to four devices; a fifth replaces the oldest.
