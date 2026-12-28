@@ -23,7 +23,7 @@ import { inspectFirmware, isFirmwareName, transportsFromMask,
          unsupportedReason }
   from "./lib/firmware-image.js";
 import { isLogPath } from "./lib/log-file.js";
-import { PHASE, connectProblem, watchPin } from "./lib/pairing.js";
+import { PHASE, connectProblem, lostNotice, watchPin } from "./lib/pairing.js";
 import { SerialLink, webSerialAvailable } from "./lib/serial.js";
 import { isSeen, markSeen } from "./lib/seen-result.js";
 import { addLink } from "./lib/link-signal.js";
@@ -50,7 +50,8 @@ export const deviceName = ref("");
 export const pairedDevices = ref(null);
 /* The phone or computer is probably asking for the code right now. */
 export const askingForCode = ref(false);
-/* Why there is no connection: { title, lines, tone }, or null. */
+/* Why there is no connection: { title, lines, tone, again }, or null. `again`
+ * offers to go back to the same updater. */
 export const connectNotice = ref(null);
 /* The PIN of a board without a display. state: "off" or "open". */
 export const usbPin = ref({ state: "off", pin: "", error: "" });
@@ -215,7 +216,13 @@ export function log(msg, cls = "") {
 }
 
 smp.addEventListener("log", (e) => log(e.detail.msg, e.detail.cls));
+/* The link is ending because someone asked for it here. */
+let leaving = false;
 smp.addEventListener("disconnected", () => {
+  if (connected.value && !leaving && !connectNotice.value) {
+    connectNotice.value = { tone: "", ...lostNotice(deviceName.value) };
+  }
+  leaving = false;
   connected.value = false;
   entries.value = [];
   listError.value = "Disconnected.";
@@ -415,13 +422,14 @@ export async function forgetDevices() {
 }
 
 /* ---- connection ------------------------------------------------------- */
-export async function connect() {
+export async function connect({ again = false } = {}) {
   if (connecting.value || connected.value) return;
   connecting.value = true;
   connectNotice.value = null;
+  leaving = false;
   try {
-    log("scanning…");
-    const name = await smp.connect();
+    log(again ? `connecting to ${deviceName.value} again…` : "scanning…");
+    const name = await smp.connect({ again });
     deviceName.value = name;
 
     /* Which app is this? Asked before anything else is shown, so the
@@ -482,7 +490,7 @@ export async function connect() {
     if (!connected.value) {
       const problem = connectProblem({
         phase: smp.phase, ms: Date.now() - phaseSince, error: e,
-        name: chosen ? smp.device?.name : "",
+        name: chosen ? smp.device?.name : "", again,
       });
       connectNotice.value = problem && { tone: "fail", ...problem };
       log(problem ? `connect failed: ${problem.title} (${e.message})` : "no updater chosen",
@@ -515,6 +523,7 @@ export async function disconnect() {
    * immediately rather than seconds later, and it means the common case never
    * exercises the recovery path at all. */
   await closeScanner();
+  leaving = true;
   smp.disconnect();
 }
 
@@ -950,6 +959,7 @@ export async function powerOff() {
   await closeScanner();
   try {
     const r = await smp.fsxPowerOff();
+    leaving = true;
     const wake = r?.wake ? `${r.wake} or RESET` : "RESET";
     log(`powering off in ${r?.delay_ms ?? "?"} ms — wake it with ${wake}`, "ok");
   } catch (e) {

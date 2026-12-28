@@ -306,6 +306,10 @@ export function isIos(nav = globalThis.navigator) {
  * header is built — version 1 is what preserves group-specific error codes. */
 const SMP_VERSION = 1;
 
+/* How long connect({ again: true }) waits for the link. A browser may wait for
+ * a device it knows without end. */
+const AGAIN_MS = 20000;
+
 export class SmpClient extends EventTarget {
   constructor() {
     super();
@@ -339,6 +343,7 @@ export class SmpClient extends EventTarget {
 
     this.phase = PHASE.CHOOSE;
     this._lost = null;             // rejects a connect() whose link dropped
+    this._try = 0;                 // counts connect() calls, see _open()
     this._onGone = () => this._gone();
 
     /* Serializes the writeValueWithoutResponse fragment stream when
@@ -383,14 +388,21 @@ export class SmpClient extends EventTarget {
     this.dispatchEvent(new CustomEvent("disconnected"));
   }
 
-  /* On failure `phase` says how far it got; the caller then disconnects. */
-  async connect() {
-    this._setPhase(PHASE.CHOOSE);
-    this.device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [SMP_SERVICE] }],
-      optionalServices: [SMP_SERVICE, STREAM_SERVICE, LOG_SERVICE,
-                         DFU_STATUS_SERVICE, BATTERY_SERVICE],
-    });
+  /* On failure `phase` says how far it got; the caller then disconnects.
+   *
+   * `again` goes straight to the updater of the last connection, without the
+   * browser's list. An updater that is still connected does not advertise, so
+   * the list cannot show it: macOS keeps the link while the computer sleeps,
+   * but the browser believes it has ended. */
+  async connect({ again = false } = {}) {
+    if (!again || !this.device) {
+      this._setPhase(PHASE.CHOOSE);
+      this.device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [SMP_SERVICE] }],
+        optionalServices: [SMP_SERVICE, STREAM_SERVICE, LOG_SERVICE,
+                           DFU_STATUS_SERVICE, BATTERY_SERVICE],
+      });
+    }
     /* The same function every time: the browser hands out the same device
      * object again, and a new listener per try would report one lost link
      * several times. */
@@ -399,16 +411,36 @@ export class SmpClient extends EventTarget {
     /* An updater closes the link after a failed pairing. Not every browser is
      * known to end the call that was waiting for it. */
     const lost = new Promise((_, reject) => { this._lost = reject; });
+    const mine = ++this._try;
+    let timer = null;
     try {
-      return await Promise.race([this._open(), lost]);
+      return await Promise.race([this._open(mine, () => clearTimeout(timer)), lost,
+        ...(again ? [new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`no answer in ${AGAIN_MS / 1000} s`));
+            this._try++;
+            /* Newer browsers end the attempt with this. _open() sees to the
+             * others. */
+            this.device.gatt.disconnect();
+          }, AGAIN_MS);
+        })] : [])]);
     } finally {
+      clearTimeout(timer);
       this._lost = null;
     }
   }
 
-  async _open() {
+  async _open(mine, linked) {
     this._setPhase(PHASE.LINK);
     const gatt = await this.device.gatt.connect();
+    if (mine !== this._try) {
+      /* Given up on, and here after all. Nobody would use this link, and it
+       * would keep the updater from being found. Not when a newer connect()
+       * is on its way: that one shares it. */
+      if (!this._lost && !this.char) gatt.disconnect();
+      throw new Error("too late");
+    }
+    linked();
     this.gatt = gatt;
     this.linkedAt = Date.now();
     const svc = await gatt.getPrimaryService(SMP_SERVICE);

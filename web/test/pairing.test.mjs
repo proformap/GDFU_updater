@@ -12,7 +12,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join } from "node:path";
-import { PHASE, connectProblem, pinFrom, watchPin } from "../js/lib/pairing.js";
+import { PHASE, connectProblem, lostNotice, pinFrom, watchPin } from "../js/lib/pairing.js";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let bad = 0;
@@ -51,6 +51,9 @@ t("a browser that may not search says so",
   t("refused at once: forgetting it here comes first", /forget "Heltec V3 Updater"/.test(atOnce.lines[0]));
   t("no connection: out of range comes first", /out of range/.test(link.lines[0]) && /forget "Heltec/.test(all(link)));
 }
+
+t("a lost link names the updater and the way back after sleep",
+  /Heltec V3 Updater lost/.test(lostNotice(name).title) && /asleep/.test(all(lostNotice(name))) && lostNotice(name).again);
 
 /* --- the PIN over USB ----------------------------------------------------- */
 
@@ -139,6 +142,53 @@ t("...is marked as not protected", /Not protected/.test(d.querySelector("header"
 t("...and offers nothing to forget", !btn("Forget devices"));
 await press(btn("Disconnect"));
 t("disconnecting shows no failure", !d.querySelector(".pair-panel.fail") && !isConnected());
+t("...and offers no way back", !btn("Connect again"));
+
+/* A link that ends by itself, as after the computer slept. */
+await press(btn("Connect"), 150);
+T.drop(); await wait();
+t("a lost link offers the way back", /Connection to Heltec V3 Updater lost/.test(panel()) && !!btn("Connect again"));
+t("...without talk of a code", !/code/.test(panel()));
+{
+  const searches = T.searches;
+  await press(btn("Connect again"), 150);
+  t("it connects without the browser's list", isConnected() && !panel() && T.searches === searches);
+  T.drop(); await wait();
+  T.link = () => { throw err("NetworkError", "Bluetooth Device is no longer in range."); };
+  await press(btn("Connect again"), 150);
+  t("gone meanwhile: says so, and that Connect searches",
+    /Could not reach/.test(panel()) && /press Connect and pick/.test(panel()) && !!btn("Connect again") && !btn("Connect").disabled);
+  T.link = null;
+  await press(btn("Connect"), 150);
+  t("Connect still searches", isConnected() && T.searches === searches + 1);
+}
+
+/* An updater that is off: some browsers wait for it without end. */
+{
+  T.drop(); await wait();
+  const real = w.setTimeout;
+  w.setTimeout = (f, ms, ...a) => real(f, ms === 20000 ? 300 : ms, ...a);
+  let answer;
+  T.link = () => new Promise((r) => { answer = r; });
+  await press(btn("Connect again"), 100);
+  t("while it waits, the page says so", !!btn("Connecting…"));
+  await wait(400);
+  t("no answer ends by itself", /Could not reach/.test(panel()) && !!btn("Connect"));
+  let closed = T.closed;
+  answer(); await wait();
+  t("a link that comes too late is closed, so others can find the updater",
+    T.closed === closed + 1 && !isConnected() && /Could not reach/.test(panel()));
+
+  await press(btn("Connect again"), 400);
+  const late = answer;
+  T.link = null;
+  await press(btn("Connect"), 150);
+  closed = T.closed;
+  late(); await wait();
+  t("...but not one that a newer connection uses", isConnected() && T.closed === closed);
+  w.setTimeout = real;
+}
+await press(btn("Disconnect"));
 
 /* One with pairing. */
 T.caps = { ...T.caps, paired: 2 };
@@ -176,7 +226,7 @@ t("the next try clears the message", !panel());
 done(); await wait(150);
 t("...and connects", isConnected());
 t("one lost link is reported once, however often one connected",
-  T.lines().filter((l) => l === "disconnected").length === T.closed + 2, String(T.closed));
+  T.lines().filter((l) => l === "disconnected").length === T.drops, String(T.drops));
 await press(btn("Disconnect"));
 
 T.pair = null; T.caps = null; T.onCaps = T.drop;

@@ -1,14 +1,14 @@
 import { computed } from "../vue.js";
 import {
   connected, connecting, bluetoothAvailable, askingForCode, connectNotice,
-  usbPin, openPinPort, closePinPort, pinPortAvailable,
+  usbPin, openPinPort, closePinPort, pinPortAvailable, connect,
 } from "../store.js";
 
 /*
  * What to expect from pairing, before and while it happens.
  *
  * One panel in one place: a short hint before connecting, what to do while the
- * code is asked for, and why it did not work. The browser's own window with
+ * code is asked for, why it did not work, and the way back after a lost link. The browser's own window with
  * the code covers part of the page and cannot be changed, so the text here
  * says where the code is. That is the thing people are missing.
  */
@@ -26,6 +26,7 @@ export default {
     return {
       mode, connectNotice, usbPin, openPinPort, closePinPort, pinPortAvailable,
       dismiss: () => { connectNotice.value = null; },
+      connectAgain: () => connect({ again: true }),
     };
   },
   template: /* html */ `
@@ -38,6 +39,7 @@ export default {
           <button class="dfu-dismiss" title="Dismiss" aria-label="Dismiss" @click="dismiss">&times;</button>
         </div>
         <p v-for="line in connectNotice.lines" :key="line">{{ line }}</p>
+        <p v-if="connectNotice.again"><button class="primary" @click="connectAgain">Connect again</button></p>
       </div>
 
       <div v-else-if="mode === 'code'">
@@ -47,7 +49,8 @@ export default {
            them there and on the updater. You have about 30 seconds.</p>
       </div>
 
-      <details :open="mode === 'code' || usbPin.state !== 'off'">
+      <!-- After a lost link nobody is looking for a code. -->
+      <details v-if="mode !== 'notice' || !connectNotice.again" :open="mode === 'code' || usbPin.state !== 'off'">
         <summary>{{ mode === "hint" ? "Some updaters ask for a six-digit code. Where do I find it?" : "Where is the code?" }}</summary>
         <p v-if="mode === 'hint'">
           Updaters with pairing ask once per phone or computer. The others
