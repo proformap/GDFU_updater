@@ -186,6 +186,14 @@ jobs:
       - name: Nordic serial DFU tests
         run: node web/test/nordic-dfu-serial.test.mjs
 
+      # The updater's own image over Bluetooth, and the smaller pieces an
+      # iPhone needs.
+      - name: Image upload tests
+        run: node web/test/image-upload.test.mjs
+
+      - name: Display lock tests
+        run: node web/test/display-lock.test.mjs
+
       - name: ESP32 ROM loader tests
         run: node web/test/esptool.test.mjs
 

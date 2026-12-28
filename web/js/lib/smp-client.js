@@ -216,6 +216,25 @@ export const FW_KIND = { UNKNOWN: 0, NORDIC_ZIP: 1, NCS_ZIP: 2 };
 /* Chunk size for the stock-SMP upload fallback. */
 const SMP_UPLOAD_CHUNK = 800;
 
+/* Largest single Bluetooth write. */
+const MAX_FRAG = 240;
+
+/* Image pieces whose whole message fits in one write. The first one also
+ * carries the length and the hash. */
+const ONE_WRITE_FIRST = 160;
+const ONE_WRITE_NEXT  = 200;
+
+/* An image upload starts with an erase that keeps the updater silent for up to
+ * a second. A new link may give up after 720 ms. The updater asks for 4000 ms
+ * 5 s after the connect (CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT), so wait past it. */
+const STEADY_MS = 8000;
+
+/* An iPhone or iPad. An iPad calls itself a Mac, but has a touch screen. */
+export function isIos(nav = globalThis.navigator) {
+  return /iPhone|iPad|iPod/.test(nav?.userAgent ?? "") ||
+    (/Macintosh/.test(nav?.userAgent ?? "") && nav.maxTouchPoints > 1);
+}
+
 /* SMP protocol version to declare in the header. See the note where the
  * header is built — version 1 is what preserves group-specific error codes. */
 const SMP_VERSION = 1;
@@ -225,6 +244,11 @@ export class SmpClient extends EventTarget {
     super();
     this.device = null;
     this.char = null;
+    /* In Bluefy on an iPhone a message split over several writes got no answer
+     * (27 December 2026, first piece of an image, twice), while messages of
+     * one write work. So images go in pieces of one write there: slower. */
+    this.oneWrite = isIos();
+    this.linkedAt = null;          // when the current link came up
     this.mtu = 20;                 // conservative default; grows on first write
     this.pending = new Map();      // seq -> { resolve, reject, timeout }
     this.seq = 0;
@@ -290,6 +314,7 @@ export class SmpClient extends EventTarget {
 
     const gatt = await this.device.gatt.connect();
     this.gatt = gatt;
+    this.linkedAt = Date.now();
     const svc = await gatt.getPrimaryService(SMP_SERVICE);
     this.char = await svc.getCharacteristic(SMP_CHAR);
     await this.char.startNotifications();
@@ -503,10 +528,11 @@ export class SmpClient extends EventTarget {
      * Push our fragment stream to the write queue so overlapping requests
      * (upload pipelining) don't interleave fragments on the L2CAP layer.
      */
-    const MAX_FRAG = 240;
     const doWrites = async () => {
       for (let i = 0; i < frame.length; i += MAX_FRAG) {
-        const piece = frame.subarray(i, Math.min(i + MAX_FRAG, frame.length));
+        /* A copy, not a view: a browser that ignores a view's offset would
+         * send the start of the message again. */
+        const piece = frame.slice(i, i + MAX_FRAG);
         await this.char.writeValueWithoutResponse(piece);
         if (i + MAX_FRAG < frame.length) {
           await new Promise(r => setTimeout(r, 1));
@@ -884,10 +910,13 @@ export class SmpClient extends EventTarget {
    */
   async imgUpload(bytes, onProgress = null) {
     const sha = await sha256(bytes);
+    const wait = this.linkedAt === null ? 0 : this.linkedAt + STEADY_MS - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, Math.min(wait, STEADY_MS)));
     let off = 0;
     let stalls = 0;
     while (off < bytes.length) {
-      const slice = bytes.subarray(off, Math.min(off + SMP_UPLOAD_CHUNK, bytes.length));
+      const size = !this.oneWrite ? SMP_UPLOAD_CHUNK : off === 0 ? ONE_WRITE_FIRST : ONE_WRITE_NEXT;
+      const slice = bytes.subarray(off, Math.min(off + size, bytes.length));
       const r = await this.imgUploadChunk(off, slice, bytes.length, off === 0 ? sha : null);
       const next = typeof r.off === "number" ? r.off : off + slice.length;
       /* A target that keeps asking for the same offset will otherwise spin
@@ -999,7 +1028,7 @@ export class SmpClient extends EventTarget {
         if (off - this.streamAckedBytes >= WINDOW) {
           await this.streamWaitForAck(off - WINDOW + ackInterval);
         }
-        const slice = buf.subarray(off, Math.min(off + maxWrite, buf.length));
+        const slice = buf.slice(off, off + maxWrite);   /* a copy, as in request() */
         await this.streamData.writeValueWithoutResponse(slice);
         off += slice.length;
         if (onProgress) onProgress(off / buf.length);

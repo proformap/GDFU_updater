@@ -21,6 +21,7 @@ import { inspectFirmware, isFirmwareName, transportsFromMask,
          unsupportedReason }
   from "./lib/firmware-image.js";
 import { isLogPath } from "./lib/log-file.js";
+import { DisplayLock } from "./lib/display-lock.js";
 import { idleStatus, STATE as DFU_STATE }
   from "./lib/dfu-status.js";
 
@@ -818,8 +819,21 @@ export async function download(fullpath) {
   } catch { /* already logged */ }
 }
 
+/* True for the whole of an upload batch. `busy` alone drops between files
+ * (each file is its own task()). */
+export const uploading = ref(false);
+
 export async function uploadFiles(files) {
   if (!files.length) return;
+  uploading.value = true;
+  try {
+    await uploadEach(files);
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function uploadEach(files) {
   log(`upload: ${files.length} file(s)`);
   for (const f of files) {
     let dst = joinPath(currentPath(), f.name);
@@ -970,3 +984,13 @@ export function initOffline() {
     onUpdate: () => { updateReady.value = true; },
   });
 }
+
+/* The updater's own image is on its way (BleUpdate.js). */
+export const imageUploading = ref(false);
+
+/* What stops when a phone goes to sleep. A node's update does not: the updater
+ * runs that by itself. */
+export const displayState = ref("off");
+const displayLock = new DisplayLock((s) => { displayState.value = s; });
+watch(() => uploading.value || imageUploading.value,
+  (needed) => { displayLock.want(needed); });

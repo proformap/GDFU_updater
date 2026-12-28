@@ -1,5 +1,5 @@
 import { ref, computed, watch } from "../vue.js";
-import { smp, connected, log as appLog, deviceBoard } from "../store.js";
+import { smp, connected, log as appLog, deviceBoard, imageUploading, displayState } from "../store.js";
 import { fmtSize } from "../lib/format.js";
 import {
   loadIndex, entryForBoard, entriesWithDfu, assetUrl,
@@ -258,6 +258,7 @@ export default {
     async function updateNewest() {
       outcome.value = "";
       try {
+        imageUploading.value = true;
         await guard("uploading", async () => {
           /* Checked here as well as in the template's :disabled, because a
            * disabled button is a hint and this is the actual guarantee. */
@@ -272,6 +273,7 @@ export default {
           await apply(new Uint8Array(await res.arrayBuffer()), newest.value.dfu);
         });
       } catch { /* reported */ }
+      finally { imageUploading.value = false; }
     }
 
     async function confirm() {
@@ -294,7 +296,7 @@ export default {
        * template renders any more. */
       connected, busy, error, progress, newest,
       boardMismatch, boardUnknown, deviceBoard, publishedBoards, noBuildForBoard,
-      noImageGroup, NO_OTA_REASON,
+      noImageGroup, NO_OTA_REASON, displayState,
       needsConfirm, statusLine, outcome, fmtSize,
       availableVersion, runningVersion, alreadyOnLatest,
       updateNewest, confirm, refreshState,
@@ -386,6 +388,7 @@ export default {
       <div class="flash-progress" v-if="busy === 'uploading'">
         <div class="bar"><div class="fill" :style="{ width: progress + '%' }"></div></div>
         <span class="mono">Uploading {{ progress }}%</span>
+        <span class="flash-note warn" v-if="displayState === 'refused'">Keep the display on until it ends.</span>
       </div>
 
       <p class="cfg-status err" v-if="error">{{ error }}</p>
