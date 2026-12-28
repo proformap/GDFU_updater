@@ -33,6 +33,8 @@
  * Restarted at v1 for the fork from Drone MeshCore Updater.
  *
  * **SHELL_DIGEST below is what makes that an enforced rule instead of a note.**
+ * The page shows the number, so js/lib/version.js has it too.
+ *
  * It is a hash of every precached file's *contents*, checked by
  * web/test/pwa.test.mjs; change any shell file without bumping both and the
  * test fails and prints the replacement line.
@@ -54,8 +56,8 @@
  * worker that deleted every key it did not recognise would wipe the other
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
-const CACHE = "gdfu-updater-v12";
-const SHELL_DIGEST = "8c4b9225a6a5c09f";
+const CACHE = "gdfu-updater-v13";
+const SHELL_DIGEST = "c1646c55e451e1d9";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,
@@ -105,6 +107,7 @@ const PRECACHE = [
   "js/lib/pwa.js",
   "js/lib/serial.js",
   "js/lib/seen-result.js",
+  "js/lib/version.js",
   "js/lib/smp-client.js",
   "js/lib/theme.js",
   "js/lib/usb-flashers.js",

@@ -4,6 +4,7 @@ import {
   logViewOpen, logViewPath, logViewLive,
 } from "./store.js";
 
+import { PAGE_VERSION } from "./lib/version.js";
 import AppHeader    from "./components/AppHeader.js";
 import ProgressBar  from "./components/ProgressBar.js";
 import FileToolbar  from "./components/FileToolbar.js";
@@ -34,7 +35,7 @@ export default {
 
     return {
       configOpen, flashOpen, logViewOpen, logViewPath, logViewLive,
-      fsInfo, mtuInfo,
+      fsInfo, mtuInfo, PAGE_VERSION,
     };
   },
   template: /* html */ `
@@ -48,6 +49,7 @@ export default {
     <footer>
       <span>{{ fsInfo }}</span>
       <span>{{ mtuInfo }}</span>
+      <span class="page-version" title="Version of this page">Page {{ PAGE_VERSION }}</span>
     </footer>
     <LogPane />
     <DropOverlay />

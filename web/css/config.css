@@ -469,6 +469,7 @@ a.flash-note { color: var(--accent); }
 }
 .scan-file-name { font-family: var(--mono); font-size: 12px; }
 
+.page-version { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .scan-auto {
   display: flex; align-items: center; gap: 6px;
   font-size: 13px; color: var(--fg);

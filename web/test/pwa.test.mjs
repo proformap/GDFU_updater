@@ -65,6 +65,11 @@ t("activate deletes only this app's own caches",
   /if \(!key\.startsWith\(CACHE_PREFIX\)\) continue;/.test(sw) &&
   [/const CACHE = "([^"]+)"/, /const FIRMWARE_CACHE = "([^"]+)"/].every(re =>
     re.exec(sw)?.[1].startsWith(/const CACHE_PREFIX = "([a-z-]+)"/.exec(sw)[1])));
+{
+  const shown = readFileSync(join(WEB, "js/lib/version.js"), "utf8").match(/PAGE_VERSION = "(v\d+)"/)?.[1];
+  t("the version on the page is the one of the cache",
+    !!shown && /const CACHE = "gdfu-updater-(v\d+)"/.exec(sw)?.[1] === shown, shown);
+}
 t("a new shell is not filled from the browser's HTTP cache",
   /addAll\(PRECACHE\.map\(p => new Request\(p, \{ cache: "reload" \}\)\)\)/.test(sw));
 t("firmware is network-first, unlike the shell",
