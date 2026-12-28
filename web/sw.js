@@ -138,7 +138,10 @@ self.addEventListener("install", (event) => {
     const cache = await caches.open(CACHE);
     /* addAll is atomic — one 404 and nothing is cached, which would leave a
      * half-installed worker claiming to work offline. Fail loudly instead. */
-    await cache.addAll(PRECACHE);
+    /* "reload" goes past the browser's HTTP cache. GitHub Pages lets that keep
+     * a file for 10 minutes, so a plain addAll soon after a deploy could store
+     * an old file in the new shell, where it stayed until the next version. */
+    await cache.addAll(PRECACHE.map(p => new Request(p, { cache: "reload" })));
     await self.skipWaiting();
   })());
 });

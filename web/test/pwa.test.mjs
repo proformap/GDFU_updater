@@ -65,6 +65,8 @@ t("activate deletes only this app's own caches",
   /if \(!key\.startsWith\(CACHE_PREFIX\)\) continue;/.test(sw) &&
   [/const CACHE = "([^"]+)"/, /const FIRMWARE_CACHE = "([^"]+)"/].every(re =>
     re.exec(sw)?.[1].startsWith(/const CACHE_PREFIX = "([a-z-]+)"/.exec(sw)[1])));
+t("a new shell is not filled from the browser's HTTP cache",
+  /addAll\(PRECACHE\.map\(p => new Request\(p, \{ cache: "reload" \}\)\)\)/.test(sw));
 t("firmware is network-first, unlike the shell",
   /Firmware is network-first/.test(sw));
 
