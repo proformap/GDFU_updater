@@ -295,6 +295,13 @@ BUILD_ASSERT(SESSION_PATIENCE_MS + GDFU_DATA_ACK_TIMEOUT_MS < GDFU_SESSION_TIMEO
  * hear a repeat, and one that is done re-ACKs it without erasing again. */
 #define START_RESEND_MS     1000u
 
+/* ABORT normally goes out twice. After a stop during START the target may be
+ * erasing, and hears nothing until it is done: ~85 ms a page (gdfu_frame.h),
+ * taken as 100, and a second on top. */
+#define ABORT_RESEND_MS     1000u
+#define ABORT_MS            GDFU_DATA_ACK_TIMEOUT_MS
+#define ABORT_ERASE_MS(bytes) (((bytes) + 4095u) / 4096u * 100u + 1000u)
+
 /* The least time between an answer and our next new frame. After ACKing a
  * new DATA frame the target writes it to flash and only then re-arms its
  * receiver (TCXO start included); a frame whose preamble arrives before that
@@ -507,19 +514,25 @@ static void log_summary(const struct session *s, enum dfu_result r, int8_t scan_
 		s->sealed ? "with key" : "no key", APP_VERSION_EXTENDED_STRING);
 }
 
-/* Best effort, once: put the target back to beaconing now rather than after
- * its 30 s session timeout — which would otherwise turn our own next attempt
- * into a NACK 14 (busy). */
+/* Best effort: put the target back to beaconing now rather than after its
+ * 30 s session timeout — which would otherwise turn our own next attempt into
+ * a NACK 14 (busy). Repeated for `for_ms`, until any answer: a target that has
+ * no such session says so with a NACK. A second stop ends it. */
 static void send_abort(struct session *s, const struct dfu_target *t,
-		       const struct app_config *cfg)
+		       const struct app_config *cfg, uint32_t for_ms)
 {
+	const int64_t until = k_uptime_get() + for_ms;
+	int rc;
+
 	frame_init(s, t, cfg, GDFU_PKT_ABORT);
 	if (s->sealed) {
 		gdfu_seal_abort(&s->keys.seal, s->f.payload);
 		s->f.length = GDFU_SEAL_TAG_LEN;
 	}
 	gdfu_cancel_clear();   /* a stop is exactly when this should go out */
-	(void)gdfu_exchange(&s->f, GDFU_DATA_ACK_TIMEOUT_MS, &s->reply);
+	do {
+		rc = gdfu_exchange(&s->f, ABORT_RESEND_MS, &s->reply);
+	} while (rc == -ETIMEDOUT && k_uptime_get() < until);
 }
 
 /* Wait for session keys for the target's current challenge. The listener is
@@ -632,6 +645,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 
 	enum dfu_result result = DFU_REMOTE_ERROR;
 	bool started = false;
+	uint32_t abort_ms = ABORT_MS;
 
 	do {
 		sys_rand_get(&s.f.session_id, sizeof(s.f.session_id));
@@ -683,9 +697,12 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 		LOG_ERR("no answer to START (rc=%d)", rc);
 		result = (rc == -ECANCELED) ? DFU_DISCONNECTED_EARLY
 		       : (rc == -EIO) ? DFU_REMOTE_ERROR : DFU_CONNECT_FAILED;
-		/* Only its ACK may have been lost, and then a session is open.
-		 * The sealed ABORT frees the target now, not in 30 s. */
-		started = s.sealed;
+		/* The target may have heard it all the same: it is still
+		 * erasing, or its answer was lost. Then a session is open. */
+		started = rc != -EIO;
+		if (rc == -ECANCELED) {
+			abort_ms = MAX(ABORT_MS, ABORT_ERASE_MS(b->bin.size));
+		}
 		goto out;
 	}
 	if (rc > 0) {
@@ -827,7 +844,7 @@ static enum dfu_result gdfu_run(const struct dfu_target *t,
 
 out:
 	if (started) {
-		send_abort(&s, t, cfg);
+		send_abort(&s, t, cfg, abort_ms);
 	}
 	if (s.sealed) {
 		gdfu_seal_wipe(&s.keys.seal);
