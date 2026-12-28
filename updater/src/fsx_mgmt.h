@@ -63,8 +63,8 @@ enum fsx_mgmt_cmd {
 	FSX_MGMT_ID_RMDIR       = 2,
 	FSX_MGMT_ID_MOVE        = 3,
 	FSX_MGMT_ID_STATVFS     = 4,
-	/* WRITE { path:tstr, addr:tstr?, key:bool? } — start a DFU of the `.zip` at
-	 * `path`. Returns at once; the run happens on the dfu_runner thread and
+	/* WRITE { path:tstr, addr:tstr?, key:bool?, detail:bool? } — start a DFU of
+	 * the `.zip` at `path`. Returns at once; the run happens on the dfu_runner thread and
 	 * reports through the DFU status service.
 	 *
 	 * `path` empty or absent selects auto-flash (`ble_firmware_mapping`
@@ -80,6 +80,9 @@ enum fsx_mgmt_cmd {
 	 * then sends nothing unsealed. Needs `addr`; `err` EINVAL without it.
 	 * **Firmware from before SESSION_KEY ignores `key` and would start an
 	 * unsealed run**, so a client reads SESSION_KEY first.
+	 *
+	 * `detail:true` logs every loss and every signal value, for this run
+	 * only. Firmware from before it ignores it, and always logs every loss.
 	 */
 	FSX_MGMT_ID_TRIGGER_DFU = 5,
 

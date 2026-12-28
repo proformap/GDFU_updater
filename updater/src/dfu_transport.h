@@ -65,6 +65,9 @@ struct dfu_payload {
 	/* The client holds this target's key and supplies session keys for
 	 * every try. The payload must then never go out unsealed. */
 	bool with_key;
+	/* Log every loss and every signal value of this run. Otherwise only
+	 * long silences, a line now and then, and a summary of every try. */
+	bool detailed;
 	struct firmware_bundle zip;
 };
 

@@ -159,5 +159,31 @@ check("Stop while waiting for keys", "stop_wait=1", { stopped: 1, starts: 0 });
     !/LOG_\w+\([^;]*(seal\.|nonce)/.test(readFileSync(src(f), "utf8"))));
 }
 
+/* The log goes to flash: short, unless a detailed one was asked for. */
+{
+  const count = (log, re) => (log.match(re) ?? []).length;
+  const loss = /no answer to frame|answered after \d+ resend/g;
+  const weak = "loss=20 size=60000 seed=1 cut_at=60 cut_ms=5000";
+  const short = run(weak), long = run(`${weak} detailed=1`);
+  const sum = /summary: (\d+) of (\d+) B, (\d+) B\/s, (\d+) losses, (\d+) resends, longest silence ([\d.]+) s, (\d+) of 3 s or more/.exec(short.log);
+  t("a short log has no line for a single loss, only their number",
+    count(short.log, loss) === 0 && Number(sum?.[4]) > 50 && Number(sum[5]) >= Number(sum[4]), sum?.[0]);
+  t("...a line when a silence gets long, and one when it ends",
+    Number(sum[7]) === 1 && Number(sum[6]) >= 5 && count(short.log, /no answer for 3\.\d s/g) === 1 &&
+    count(short.log, /answered again after/g) === 1);
+  t("...and far fewer lines than the detailed one", short.log.length * 5 < long.log.length,
+    `${short.log.length} / ${long.log.length}`);
+  t("a detailed log has two lines for every loss, and the same numbers in its summary",
+    count(long.log, loss) === 2 * Number(sum[4]) && long.log.includes(sum[0]));
+
+  const two = run("cut_at=20 cut_ms=40000 detailed=1").log;
+  t("every try gets its summary, and a detailed log covers all of them",
+    count(two, /summary: broke off, no answer/g) === 1 && count(two, /summary: passed/g) === 1);
+  t("the summary names no node", !/summary:.*(01020304|GDFU)/.test(short.log + two));
+  t("...and says so when START was never answered",
+    /summary: no session, .*START never answered/.test(run("deaf_ms=80000").log));
+  t("...or when the key was refused", /summary: key refused/.test(run("wrong=1").log));
+}
+
 console.log(bad ? `${bad} FAILED` : "all gdfu-sealed-run tests passed");
 process.exit(bad ? 1 : 0);

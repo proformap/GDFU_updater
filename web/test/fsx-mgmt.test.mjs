@@ -393,6 +393,9 @@ t("the refusal names the parent and where to go",
   await c.fsxTriggerDfu("/lfs1/a.zip", "gdfu:01020304");
   t("without a key: one request, and it does not mention one",
     sent.length === 1 && !("key" in sent[0].body), JSON.stringify(sent));
+  t("...nor a detailed log, unless it is asked for", !("detail" in sent[0].body));
+  await c.fsxTriggerDfu("/lfs1/a.zip", "gdfu:01020304", false, true);
+  t("...which is a flag of its own", sent[1].body.detail === true && !("key" in sent[1].body));
 
   sent.length = 0;
   answer = (cmd) => (cmd === FSX_ID.SESSION_KEY ? { wanted: false } : {});
@@ -448,8 +451,9 @@ t("the refusal names the parent and where to go",
     write.indexOf("return") > write.indexOf("scrub(&mac);"));
   t("...and logs the outcome only",
     (write.match(/LOG_\w+\([^;]*;/g) ?? []).join() === 'LOG_INF("SESSION_KEY -> rc=%d", rc);');
-  t("TRIGGER_DFU passes the flag on",
-    /dfu_runner_start\(path, addr, with_key\)/.test(fn("fsx_trigger_dfu")));
+  t("TRIGGER_DFU passes both flags on",
+    /DECODER\("detail", zcbor_bool_decode, &detailed\)/.test(fn("fsx_trigger_dfu")) &&
+    /dfu_runner_start\(path, addr, with_key, detailed\)/.test(fn("fsx_trigger_dfu")));
 }
 
 /* --- refusals, in the bytes the device really sends --------------------- */

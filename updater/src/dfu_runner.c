@@ -100,6 +100,7 @@ static char             s_path[DFU_PATH_MAX + 1];
 #define DFU_PIN_MAX 40
 static char             s_pin[DFU_PIN_MAX + 1];
 static bool             s_with_key;
+static bool             s_detailed;
 
 static int find_loop(struct dfu_target *out, const struct app_config *cfg,
 		     const struct dfu_transport *const *usable, size_t n,
@@ -257,7 +258,7 @@ static void run_thread(void *a, void *b, void *c)
 	 * the last attempt failed. */
 	enum dfu_status_result status_result = DFU_STATUS_RESULT_RETRIES_EXHAUSTED;
 
-	struct dfu_payload payload = { .with_key = s_with_key };
+	struct dfu_payload payload = { .with_key = s_with_key, .detailed = s_detailed };
 	char path_held[DFU_PATH_MAX + 1];
 	char err[96];
 	int  rc;
@@ -501,7 +502,8 @@ done:
 	k_mutex_unlock(&s_lock);
 }
 
-int dfu_runner_start(const char *zip_path, const char *pin, bool with_key)
+int dfu_runner_start(const char *zip_path, const char *pin, bool with_key,
+		     bool detailed)
 {
 	if (with_key && (pin == NULL || pin[0] == '\0')) {
 		return -EINVAL;
@@ -525,6 +527,7 @@ int dfu_runner_start(const char *zip_path, const char *pin, bool with_key)
 	snprintf(s_path, sizeof(s_path), "%s", zip_path ? zip_path : "");
 	snprintf(s_pin,  sizeof(s_pin),  "%s", pin ? pin : "");
 	s_with_key = with_key;
+	s_detailed = detailed;
 	s_busy = true;
 
 	/* The radio is the run's from here. survey_start() refuses while busy;

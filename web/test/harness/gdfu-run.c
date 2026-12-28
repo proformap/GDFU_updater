@@ -44,6 +44,7 @@ static struct {
 	int stop_wait;      /* ... or while the run waits for keys */
 	int flash_fail;     /* the node's flash fails at this image write, once */
 	int forge;          /* a forged beacon says that the node has no key */
+	int detailed;       /* the detailed log */
 } o = { .with_key = 1, .node_key = 1, .client = -1, .think = 300, .size = 20000,
 	.dat = 14, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1 };
 
@@ -211,7 +212,9 @@ bool gdfu_radio_present(void) { return true; }
 uint32_t gdfu_profile_hz(uint8_t p) { return p; }
 int gdfu_find_arm(const struct app_config *c) { (void)c; s_armed = true; return 0; }
 void gdfu_find_disarm(void) { s_armed = false; }
-int gdfu_session_begin(const struct app_config *c) { (void)c; s_session = true; return 0; }
+int gdfu_session_begin(const struct app_config *c, bool d)
+{ (void)c; if (d != !!o.detailed) abort(); s_session = true; return 0; }
+void gdfu_session_signal(char *b, size_t n) { snprintf(b, n, "-90/-85/-80 dBm"); }
 void gdfu_session_end(void) { s_session = false; }
 void gdfu_cancel(void) { s_cancel = true; }
 bool gdfu_cancelled(void) { return s_cancel; }
@@ -286,6 +289,7 @@ int main(int argc, char **argv)
 		{ "cut_data_only", &o.cut_data_only }, { "cut_times", &o.cut_times },
 		{ "loss", &o.loss }, { "seed", &o.seed }, { "stop_at", &o.stop_at },
 		{ "stop_wait", &o.stop_wait }, { "flash_fail", &o.flash_fail }, { "forge", &o.forge },
+		{ "detailed", &o.detailed },
 	};
 	for (int i = 1; i < argc; i++) {
 		char *eq = strchr(argv[i], '=');
@@ -310,7 +314,7 @@ int main(int argc, char **argv)
 	s_cfg.gdfu_tx_power = 14;
 	gdfu_pin_format(pin, sizeof(pin), node_id());
 
-	int rc = dfu_runner_start("/lfs1/x.zip", pin, o.with_key);
+	int rc = dfu_runner_start("/lfs1/x.zip", pin, o.with_key, o.detailed);
 	uint32_t len;
 	const uint8_t *img = node_image(&len);
 	int same = len == (uint32_t)o.size, clean = 1, places = 0;

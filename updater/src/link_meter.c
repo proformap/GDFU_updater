@@ -1,5 +1,6 @@
 #include "link_meter.h"
 
+#include <stdio.h>
 #include <string.h>
 
 void link_meter_init(struct link_meter *m, uint8_t rate)
@@ -105,4 +106,46 @@ void link_meter_noise(struct link_meter *m, int8_t dbm)
 	}
 	m->noise_sum += dbm;
 	m->noises++;
+}
+
+void link_sum_answer(struct link_sum *s, int8_t dbm)
+{
+	if (dbm >= 0) {
+		return;
+	}
+	if (s->answers == 0 || dbm < s->min) {
+		s->min = dbm;
+	}
+	if (s->answers == 0 || dbm > s->max) {
+		s->max = dbm;
+	}
+	s->sum += dbm;
+	s->answers++;
+}
+
+void link_sum_noise(struct link_sum *s, int8_t dbm)
+{
+	if (dbm < 0) {
+		s->noise_sum += dbm;
+		s->noises++;
+	}
+}
+
+static int rounded(int32_t sum, uint32_t n)
+{
+	return (int)((sum - (int32_t)(n / 2u)) / (int32_t)n);
+}
+
+int link_sum_text(const struct link_sum *s, char *buf, size_t len)
+{
+	char noise[16] = "";
+
+	if (s->noises) {
+		snprintf(noise, sizeof(noise), ", noise %d", rounded(s->noise_sum, s->noises));
+	}
+	if (s->answers == 0) {
+		return snprintf(buf, len, "no answer%s", noise);
+	}
+	return snprintf(buf, len, "%d/%d/%d dBm%s", s->min,
+			rounded(s->sum, s->answers), s->max, noise);
 }

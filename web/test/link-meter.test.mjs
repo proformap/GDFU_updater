@@ -123,12 +123,60 @@ eq("counts stop at 255",
 eq("the window number wraps with the 16 bits it has",
   run("i 5", "t 13107200", "a -90", "t 13107400").map((l) => l.split(" ")[0]), ["0"]);
 
+/* --- what of it goes into the log ------------------------------------------- */
+{
+  /* That part of gdfu.c as it is, with a clock and a log of its own. */
+  const g = read("gdfu.c");
+  const part = g.slice(g.indexOf("/* ---- Signal during a session"), g.indexOf("/* ---- Sessions ---"));
+  writeFileSync(join(dir, "log.c"), `
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "link_meter.h"
+#define LOG_INF(f, ...) printf(f "\\n", ##__VA_ARGS__)
+static uint32_t now, values;
+static uint32_t dfu_status_elapsed_ms(void) { return now; }
+static void dfu_status_link(const struct link_sample *v, uint8_t rate) { (void)v; (void)rate; values++; }
+${part}
+/* seconds, rate, detailed: an answer every 100 ms, -90 or -80, noise -110 */
+int main(int argc, char **argv)
+{
+	char all[48];
+	(void)argc;
+	link_begin((uint8_t)atoi(argv[2]), atoi(argv[3]));
+	for (int i = 0; i < atoi(argv[1]) * 10; i++, now += 100) {
+		link_tick();
+		link_meter_answer(&s_meter, i % 2 ? -80 : -90);
+		link_sum_answer(&s_line, i % 2 ? -80 : -90);
+		link_sum_answer(&s_whole, i % 2 ? -80 : -90);
+		link_noise(-110);
+		s_line.resends += i % 10 == 0;
+	}
+	link_end();
+	link_sum_text(&s_whole, all, sizeof(all));
+	printf("%s; %u values\\n", all, values);
+	return 0;
+}`);
+  execFileSync("cc", ["-std=gnu11", "-Wall", "-Wno-unused-variable", "-I", SRC, join(dir, "log.c"), join(SRC, "link_meter.c"),
+    "-o", join(dir, "log")], { stdio: "inherit" });
+  const log = (...a) => execFileSync(join(dir, "log"), a.map(String), { encoding: "utf8" }).trim().split("\n");
+  eq("one line every ten seconds, while the page gets every value", log(25, 1, 0), [
+    "link: every 10 s, weakest/average/strongest answer",
+    "link 0 s: -90/-85/-80 dBm, noise -110, 10 resends",
+    "link 10 s: -90/-85/-80 dBm, noise -110, 10 resends",
+    "link 20 s: -90/-85/-80 dBm, noise -110, 5 resends",
+    "-90/-85/-80 dBm, noise -110; 25 values"]);
+  t("...also with five values a second", log(60, 5, 0).filter((l) => /^link \d/.test(l)).length === 6);
+  t("a detailed log has every value", log(20, 5, 1).join().match(/-90\/-85\/-80|-90\/-8\d\/-80/g).length >= 100);
+  eq("nothing is logged with link_rate 0", log(20, 0, 0).length, 1);
+}
+
 /* --- where it is fed -------------------------------------------------------- */
 {
   const g = read("gdfu.c");
   const ex = g.slice(g.indexOf("int gdfu_exchange("), g.indexOf("void gdfu_cancel(void)"));
   t("only the target's own answer is measured, not what else is on the air",
-    /reply->sequence == f->sequence\) \{\s*link_meter_answer\(&s_meter, dbm\);\s*return 0;/.test(ex) &&
+    /reply->sequence == f->sequence\) \{\s*link_meter_answer\(&s_meter, dbm\);[\s\S]{0,400}?return 0;/.test(ex) &&
     ex.match(/link_meter_answer/g).length === 1);
   t("with link_rate 0 the radio is asked for nothing extra",
     /measure \? &dbm : NULL,\s*measure \? link_noise : NULL/.test(ex));

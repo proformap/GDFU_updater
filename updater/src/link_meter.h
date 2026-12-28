@@ -19,6 +19,7 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define LINK_RATE_MAX 5u
@@ -63,3 +64,17 @@ void link_meter_sent(struct link_meter *m, bool start, bool resend);
 /* A level of 0 is a failed reading and is dropped, in both. */
 void link_meter_answer(struct link_meter *m, int8_t dbm);
 void link_meter_noise(struct link_meter *m, int8_t dbm);
+
+/* The same readings over a longer time, for the log: ten seconds, or a whole
+ * try. Kept apart from the values above, which go to the web client. */
+struct link_sum {
+	uint32_t answers, noises, resends;
+	int32_t  sum, noise_sum;
+	int8_t   min, max;
+};
+
+void link_sum_answer(struct link_sum *s, int8_t dbm);
+void link_sum_noise(struct link_sum *s, int8_t dbm);
+/* "-98/-93/-87 dBm, noise -110": weakest/average/strongest answer, and the
+ * average noise. Returns what snprintf() returns. */
+int link_sum_text(const struct link_sum *s, char *buf, size_t len);

@@ -475,11 +475,13 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 	struct zcbor_string path_str = { 0 };
 	struct zcbor_string addr_str = { 0 };
 	bool with_key = false;
+	bool detailed = false;
 	size_t decoded;
 	struct zcbor_map_decode_key_val dec[] = {
 		ZCBOR_MAP_DECODE_KEY_DECODER("path", zcbor_tstr_decode, &path_str),
 		ZCBOR_MAP_DECODE_KEY_DECODER("addr", zcbor_tstr_decode, &addr_str),
 		ZCBOR_MAP_DECODE_KEY_DECODER("key",  zcbor_bool_decode, &with_key),
+		ZCBOR_MAP_DECODE_KEY_DECODER("detail", zcbor_bool_decode, &detailed),
 	};
 	if (zcbor_map_decode_bulk(zsd, dec, ARRAY_SIZE(dec), &decoded) != 0) {
 		return MGMT_ERR_EINVAL;
@@ -505,9 +507,10 @@ static int fsx_trigger_dfu(struct smp_streamer *ctxt)
 	 * (already busy, bad path) surface through the standard fs-error
 	 * `rc` field so the client can display them.
 	 */
-	int rc = dfu_runner_start(path, addr, with_key);
-	LOG_INF("TRIGGER_DFU path='%s' addr='%s'%s -> rc=%d", path, addr,
-		with_key ? " with a key" : "", rc);
+	int rc = dfu_runner_start(path, addr, with_key, detailed);
+	LOG_INF("TRIGGER_DFU path='%s' addr='%s'%s%s -> rc=%d", path, addr,
+		with_key ? " with a key" : "",
+		detailed ? ", detailed log" : "", rc);
 	if (rc < 0) {
 		smp_add_cmd_err(zse, FSX_MGMT_GROUP_ID, (uint16_t)-rc);
 	}
