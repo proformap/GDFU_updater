@@ -473,3 +473,10 @@ build.sh                  build wrapper
 - [Zephyr mcumgr / SMP](https://docs.zephyrproject.org/latest/services/device_mgmt/mcumgr.html)
 - [MCUboot](https://docs.mcuboot.com/)
 - [MeshCore](https://github.com/meshcore-dev/MeshCore)
+
+## Credits
+
+- [recrof](https://github.com/recrof): the original GDFU Updater
+- [proformap](https://github.com/proformap): this fork, and the tests on hardware
+- [Claude](https://claude.com/claude-code), Anthropic's AI model: wrote much of
+  the code in this fork, together with proformap
