@@ -12,10 +12,10 @@ import { smp, logLines, dfuStatus } from "../../js/store.js";
 const T = window.__pairTest = {
   /* What the scripted updater does next. */
   caps: { app: APP_ID, transports: 16 }, choose: null, link: null, pair: null,
-  forgets: 0, closed: 0,
+  forgets: 0, closed: 0, searches: 0, drops: 0,
   lines: () => logLines.map((l) => l.msg),
   busy: (active) => { dfuStatus.value = { ...dfuStatus.value, active }; },
-  drop: () => { gatt.connected = false; device.dispatchEvent(new Event("gattserverdisconnected")); },
+  drop: () => { T.drops++; gatt.connected = false; device.dispatchEvent(new Event("gattserverdisconnected")); },
 };
 
 const smpChar = Object.assign(new EventTarget(), {
@@ -31,7 +31,7 @@ const gatt = {
   },
 };
 const device = Object.assign(new EventTarget(), { name: "Heltec V3 Updater", gatt });
-navigator.bluetooth.requestDevice = async () => { await T.choose?.(); return device; };
+navigator.bluetooth.requestDevice = async () => { T.searches++; await T.choose?.(); return device; };
 
 smp.fsxCaps = async () => { T.onCaps?.(); if (!T.caps) throw new Error("no answer"); return T.caps; };
 smp.osBoard = async () => "heltec_v3";

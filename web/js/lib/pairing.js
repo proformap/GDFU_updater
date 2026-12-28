@@ -24,8 +24,13 @@ const forget = (name) =>
  * Why connect() failed, as { title, lines }. Null when nothing went wrong: the
  * browser's list of devices was closed.
  */
-export function connectProblem({ phase, ms = 0, name = "", error = null }) {
+export function connectProblem({ phase, ms = 0, name = "", error = null, again = false }) {
   const who = name || "the updater";
+  if (again && phase === PHASE.LINK) {
+    return { title: `Could not reach ${who}`, again: true,
+             lines: ["It may be out of range, switched off, or connected to another device.",
+                     "Or press Connect and pick it from the list."] };
+  }
   if (phase === PHASE.CHOOSE) {
     if (["NotFoundError", "AbortError"].includes(error?.name) || /cancel/i.test(error?.message)) return null;
     return { title: "The browser could not search for updaters",
@@ -45,6 +50,14 @@ export function connectProblem({ phase, ms = 0, name = "", error = null }) {
   return { title: `Could not connect to ${who}`,
            lines: ["It may be out of range, switched off, or connected to another device.",
                    forget(who)] };
+}
+
+/** What to say when a connection ended that nobody ended here. */
+export function lostNotice(name) {
+  return { title: `Connection to ${name || "the updater"} lost`, again: true,
+           lines: ["It may be out of range, switched off, or restarting.",
+                   "Was this computer asleep? Then try Connect again first. A search may " +
+                   "not find the updater."] };
 }
 
 /* pairing.c, usb_show(). */
