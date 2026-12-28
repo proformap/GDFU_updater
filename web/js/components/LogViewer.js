@@ -1,6 +1,7 @@
 import { ref, reactive, computed, watch, onUnmounted } from "../vue.js";
 import { onEscape } from "../lib/dialog.js";
-import { smp, entries, log as appLog } from "../store.js";
+import { smp, entries, refresh, connected, log as appLog } from "../store.js";
+import { FS_ERR_NOT_FOUND } from "../lib/smp-client.js";
 import { fmtSize } from "../lib/format.js";
 import {
   parseLog, parseLogLine, filterLog, levelCounts, isLogPath, logIndex, LEVELS,
@@ -30,6 +31,7 @@ export default {
     const lines = ref([]);
     const loading = ref(false);
     const error = ref("");
+    const note = ref("");
     const bytes = ref(0);
     const pct = ref(0);
     const filter = reactive({ level: "dbg", text: "" });
@@ -114,16 +116,45 @@ export default {
         .sort((a, b) => logIndex(a) - logIndex(b)));
 
     const current = ref("");
-    watch(() => [props.open, props.path], ([isOpen, p]) => {
+    const newest = () => files.value[files.value.length - 1] || "";
+    const shortName = (p) => p.split("/").pop();
+
+    watch(() => [props.open, props.path], async ([isOpen, p]) => {
       /* props.startLive, not just live.value: toggleLive() is async and this
        * watcher can run before it has flipped the ref, which would load a
        * file underneath the stream that is about to start. */
       if (!isOpen || live.value || props.startLive) return;
-      current.value = p && isLogPath(p) ? p : (files.value[files.value.length - 1] || "");
+      note.value = "";
+      if (p && isLogPath(p)) return load(p);
+      /* The newest file, so ask which one that is. The list on the page dates
+       * from the last refresh, and an update can fill several files. */
+      if (connected.value) {
+        loading.value = true;
+        await refresh();
+        loading.value = false;
+      }
+      if (!props.open || live.value) return;
+      current.value = newest();
       if (current.value) load(current.value);
     }, { immediate: true });
 
+    /* From the menu or Reload. The device keeps only a few files, so the one
+     * shown can have been deleted since: then the newest takes its place. */
     async function load(path) {
+      note.value = "";
+      if (await read(path)) return;
+      await refresh();
+      const next = newest();
+      if (!next || next === path || !props.open || live.value) return;
+      if (await read(next)) {
+        note.value = `${shortName(path)} is no longer on the device, this is the newest file`;
+      }
+    }
+
+    /* Resolves to false when the device no longer has the file. */
+    async function read(path) {
+      let there = true;
+      current.value = path;
       loading.value = true;
       error.value = "";
       pct.value = 0;
@@ -133,8 +164,8 @@ export default {
         /* A rotated file can be cut mid-line and a partial UTF-8 sequence at
          * the tail must not throw away the whole read. */
         lines.value = parseLog(new TextDecoder("utf-8", { fatal: false }).decode(buf));
-        current.value = path;
       } catch (e) {
+        there = e.groupRc !== FS_ERR_NOT_FOUND;
         error.value = e.message;
         lines.value = [];
         bytes.value = 0;
@@ -146,6 +177,7 @@ export default {
           if (pane.value) pane.value.scrollTop = pane.value.scrollHeight;
         });
       }
+      return there;
     }
 
     const shown = computed(() => filterLog(lines.value, filter));
@@ -172,11 +204,11 @@ export default {
     }
 
     return {
-      lines, shown, counts, files, current, loading, error, bytes, pct,
+      lines, shown, counts, files, current, loading, error, note, bytes, pct,
       filter, pane, LEVELS, fmtSize,
       live, liveSupported, follow, toggleLive,
       load, download, copy,
-      shortName: (p) => p.split("/").pop(),
+      shortName,
       close: () => emit("close"),
     };
   },
@@ -234,7 +266,7 @@ export default {
             <span class="warn" v-if="counts.wrn">· {{ counts.wrn }} wrn</span>
             <template v-if="shown.length !== lines.length"> · showing {{ shown.length }}</template>
           </template>
-          <template v-else-if="loading">reading {{ current }}… {{ pct }}%</template>
+          <template v-else-if="loading">reading {{ current || "the file list" }}… {{ pct }}%</template>
           <template v-else-if="error"><span class="err">{{ error }}</span></template>
           <template v-else-if="!files.length">
             No log files on the device. They appear as
@@ -247,6 +279,7 @@ export default {
             <template v-if="shown.length !== lines.length">
               · showing {{ shown.length }}
             </template>
+            <template v-if="note"> · <span class="warn">{{ note }}</span></template>
           </template>
         </div>
 
