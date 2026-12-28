@@ -517,5 +517,66 @@ t("the refusal names the parent and where to go",
   }
 }
 
+/* --- refusals, in the bytes the device really sends --------------------- */
+{
+  const c = new SmpClient();
+  let answer;
+  c.char = {
+    async writeValueWithoutResponse(v) {
+      const q = new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice();
+      const body = encode(answer(decode(q.slice(8))));
+      const rsp = new Uint8Array(8 + body.length);
+      rsp.set([q[0] | 1, 0, body.length >> 8, body.length & 0xff, q[4], q[5], q[6], q[7]]);
+      rsp.set(body, 8);
+      queueMicrotask(() => c._onNotify(new DataView(rsp.buffer)));
+    },
+  };
+  const caught = async (p) => { try { await p; return null; } catch (e) { return e; } };
+
+  /* Seen on a Heltec V3: the log view showed "0 B, 0 lines" for a log file
+   * that had been rotated away. */
+  answer = () => ({ err: { group: GRP.FS, rc: FS_ERR_NOT_FOUND } });
+  let e = await caught(c.readFile("/lfs1/LOG.0017"));
+  t("reading a file that is gone is an error, not an empty file",
+    e?.groupRc === FS_ERR_NOT_FOUND && /no such file/.test(e.message), String(e?.message));
+  answer = () => ({ off: 0, data: new Uint8Array(0), len: 0 });
+  t("a file that is really empty still reads as empty",
+    (await c.readFile("/lfs1/empty")).length === 0);
+  answer = () => ({ rc: 0, stopped: true });
+  t("rc 0 is no error", (await c.fsxStopDfu()).stopped === true);
+  answer = () => ({ rc: 8 });
+  e = await caught(c.fsxBattery());
+  t("a bare rc is still an error", e?.rc === 8 && /not supported/.test(e.message));
+  answer = () => ({ err: { group: 64, rc: 2 } });
+  e = await caught(c.fsxRmdir("/lfs1/gone.zip"));
+  t("deleting a file that is gone is an error", /no such file/.test(e?.message ?? ""), String(e?.message));
+  /* store.js recognises these two by their text. */
+  answer = () => ({ err: { group: 64, rc: 16 } });
+  t("a scan while the radio is busy says busy", /busy/i.test((await caught(c.fsxScanAll(true, 1)))?.message ?? ""));
+  answer = () => ({ err: { group: 64, rc: 134 } });
+  t("a scan on a missing radio says not supported",
+    /not supported/i.test((await caught(c.fsxScanAll(true, 1)))?.message ?? ""));
+  answer = (q) => ("path" in q ? { err: { group: 64, rc: 16 } } : { wanted: false });
+  t("a refused start says busy with another run",
+    /busy with another run/.test((await caught(c.fsxTriggerDfu("/lfs1/a.zip")))?.message ?? ""));
+  t("an error without a text shows its number",
+    /error 99/.test(describeSmpError(64, 1, { err: { group: 64, rc: 99 } })));
+
+  const fsh = join(ROOT, "zephyr/include/zephyr/mgmt/mcumgr/grp/fs_mgmt/fs_mgmt.h");
+  if (existsSync(fsh)) {
+    const src = readFileSync(fsh, "utf8");
+    const block = src.slice(src.indexOf("enum fs_mgmt_err_code_t"));
+    const names = block.slice(0, block.indexOf("};")).match(/\bFS_MGMT_ERR_[A-Z_0-9]+/g) ?? [];
+    const text = (n) => describeSmpError(8, 0, { err: { group: 8, rc: names.indexOf(n) } });
+    t("fs_mgmt: not found has the number the page looks for",
+      names.indexOf("FS_MGMT_ERR_FILE_NOT_FOUND") === FS_ERR_NOT_FOUND, names.join());
+    t("fs_mgmt: every code has a text, the last one the right one",
+      names.slice(1).every((n) => !/^error \d/.test(text(n))) &&
+      /closed/.test(text("FS_MGMT_ERR_FILE_CLOSE_FAILED")) && /empty/.test(text("FS_MGMT_ERR_FILE_EMPTY")));
+  } else {
+    console.log("  skip  no Zephyr tree here, fs_mgmt codes not compared");
+  }
+}
+
 console.log(bad === 0 ? "\nall fsx-mgmt tests passed" : `\n${bad} FAILED`);
 process.exit(bad === 0 ? 0 : 1);

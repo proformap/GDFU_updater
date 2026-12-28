@@ -13,7 +13,7 @@
 # numbers here are for local builds: the release they are based on, plus a
 # VERSION_TWEAK that goes up with every build that is put on a board.
 VERSION_MAJOR = 1
-VERSION_MINOR = 5
+VERSION_MINOR = 6
 PATCHLEVEL = 0
-VERSION_TWEAK = 2
+VERSION_TWEAK = 0
 EXTRAVERSION =
