@@ -50,6 +50,9 @@ struct gdfu_beacon {
 	int8_t   best;        /* strongest since the table was cleared */
 	uint16_t count;
 	int64_t  last_seen;   /* k_uptime_get() */
+	/* From the latest beacon: a target draws a new challenge every
+	 * minute and accepts only that one. */
+	struct gdfu_beacon_auth auth;
 };
 
 /* The frequency a profile runs on, 0 for a profile the contract does not

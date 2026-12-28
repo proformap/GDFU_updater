@@ -129,6 +129,19 @@ int gdfu_frame_decode(const uint8_t *buf, size_t len, struct gdfu_frame *out)
 	return GDFU_DECODE_OK;
 }
 
+uint8_t gdfu_beacon_parse(const struct gdfu_frame *f, struct gdfu_beacon_auth *auth)
+{
+	memset(auth, 0, sizeof(*auth));
+	auth->needed = f->length >= 2 && (f->payload[1] & GDFU_CAP_AUTH) != 0;
+	if (auth->needed && f->length >= GDFU_AUTH_BEACON_LEN) {
+		auth->complete = true;
+		memcpy(auth->challenge, &f->payload[2], GDFU_CHALLENGE_LEN);
+		memcpy(auth->fingerprint, &f->payload[2 + GDFU_CHALLENGE_LEN],
+		       GDFU_FINGERPRINT_LEN);
+	}
+	return f->length ? f->payload[0] : 0;
+}
+
 void gdfu_start_payload(uint8_t out[GDFU_START_PAYLOAD_LEN], uint8_t mode,
 			uint32_t sd_size, uint32_t bl_size, uint32_t app_size)
 {

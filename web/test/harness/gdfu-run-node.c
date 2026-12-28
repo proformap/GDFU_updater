@@ -1,6 +1,11 @@
 /*
  * A node for gdfu-run.c: the target's half of the protocol, only as much as a
  * sender can notice. The bootloader is the reference, this is a stand-in.
+ *
+ * Its key derivation is not the real one. The updater never derives keys, so
+ * it only matters that challenge and nonce both go into them. Tags are checked
+ * by sealing again with gdfu_seal.c, which gdfu-seal.test.mjs holds to the
+ * protocol's vectors.
  */
 #include "gdfu-run.h"
 
@@ -8,30 +13,49 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gdfu_frame.h"
+#include "gdfu_seal.h"
 
 #define ID 0x01020304u
-static bool open_;
+static bool has_key, open_;
 static int erases, activated;
-static int64_t next_beacon, seen;
+static uint8_t challenge[16];
+static int64_t next_beacon, challenge_at, seen;
 static int64_t erased_at;            /* 0 = not erasing; deaf until then */
 static struct gdfu_frame start;      /* answered when the erase is done */
 static uint64_t sid;
 static uint32_t confirmed, last_seq, last_off, flashed, declared;
 static bool has_last;
 static uint8_t image[1 << 20];
+static struct gdfu_seal_keys keys;
+
+static void draw(uint8_t c[16]) { for (int i = 0; i < 16; i++) c[i] = (uint8_t)(rand() >> 7); }
 
 static void advertise(void)
 {
 	open_ = false;
-	next_beacon = sim_uptime();
+	draw(challenge);
+	next_beacon = challenge_at = sim_uptime();
 }
 
-void node_begin(void) { advertise(); }
+void node_begin(int k)
+{
+	has_key = k;
+	advertise();
+}
+
 uint32_t node_id(void) { return ID; }
 int node_erases(void) { return erases; }
 int node_activated(void) { return activated; }
 const uint8_t *node_image(uint32_t *len) { *len = flashed; return image; }
+
+void node_derive(const uint8_t c[16], const uint8_t nonce[8], uint32_t id,
+		 uint8_t enc[16], uint8_t mac[16])
+{
+	for (int i = 0; i < 16; i++) {
+		enc[i] = (uint8_t)(c[i] ^ nonce[i % 8] ^ 0x11 ^ id);
+		mac[i] = (uint8_t)(c[15 - i] ^ nonce[i % 8] ^ 0x22);
+	}
+}
 
 static void send(struct gdfu_frame *f)
 {
@@ -68,10 +92,44 @@ void node_tick(void)
 		advertise();
 		return;
 	}
+	if (sim_uptime() - challenge_at >= 60000) {
+		draw(challenge);
+		challenge_at = sim_uptime();
+	}
 	struct gdfu_frame f = { .type = GDFU_PKT_BEACON, .profile = GDFU_PROFILE_868,
-				.target_id = ID, .length = 1, .payload = { 3 } };
+				.target_id = ID, .length = 2, .payload = { 3, 1 } };
+	if (has_key) {
+		f.length = GDFU_AUTH_BEACON_LEN;
+		f.payload[1] |= GDFU_CAP_AUTH;
+		memcpy(&f.payload[2], challenge, 16);
+		memcpy(&f.payload[18], "\1\2\3\4", 4);
+	}
 	send(&f);
 	next_beacon = sim_uptime() + GDFU_BEACON_INTERVAL_MS;
+}
+
+static bool start_ok(const struct gdfu_frame *f)
+{
+	uint8_t again[GDFU_SEAL_START_LEN];
+
+	if (f->length != GDFU_SEAL_START_LEN) return false;
+	node_derive(challenge, &f->payload[20], ID, keys.enc, keys.mac);
+	gdfu_seal_start(&keys, f->payload, f->payload[16], &f->payload[20], again);
+	return !memcmp(again, f->payload, sizeof(again));
+}
+
+/* CTR undoes itself; sealing the result again must give the same bytes. */
+static bool data_open(struct gdfu_frame *f)
+{
+	uint8_t plain[GDFU_MAX_PAYLOAD], again[GDFU_MAX_PAYLOAD];
+	int n = f->length - (int)GDFU_SEAL_TAG_LEN;
+
+	if (n <= 0) return false;
+	gdfu_seal_data(&keys, f->offset, f->payload, (size_t)n, plain, sizeof(plain));
+	gdfu_seal_data(&keys, f->offset, plain, (size_t)n, again, sizeof(again));
+	if (memcmp(again, f->payload, f->length)) return false;
+	memcpy(f->payload, plain, (size_t)n);
+	return true;
 }
 
 void node_rx(const uint8_t *raw, size_t len)
@@ -87,13 +145,13 @@ void node_rx(const uint8_t *raw, size_t len)
 	}
 	if (f.type == GDFU_PKT_START) {
 		if (open_) {
-			if (f.session_id == sid) seen = sim_uptime();
+			if (!has_key && f.session_id == sid) seen = sim_uptime();
 			answer(&f, f.session_id == sid ? GDFU_PKT_ACK : GDFU_PKT_NACK,
 			       f.session_id == sid ? confirmed : GDFU_NACK_BUSY);
 			return;
 		}
-		if (f.length != GDFU_START_PAYLOAD_LEN) {
-			answer(&f, GDFU_PKT_NACK, GDFU_NACK_IMAGE_META);
+		if (has_key ? !start_ok(&f) : f.length != GDFU_START_PAYLOAD_LEN) {
+			answer(&f, GDFU_PKT_NACK, has_key ? GDFU_NACK_AUTH : GDFU_NACK_IMAGE_META);
 			return;
 		}
 		memcpy(&declared, &f.payload[12], 4);
@@ -110,13 +168,15 @@ void node_rx(const uint8_t *raw, size_t len)
 		answer(&f, GDFU_PKT_NACK, GDFU_NACK_SESSION);
 		return;
 	}
-	seen = sim_uptime();
+	if (!has_key) seen = sim_uptime();
+	uint32_t air = f.length;
 
 	switch (f.type) {
 	case GDFU_PKT_SET_TX_POWER:
 		answer(&f, confirmed ? GDFU_PKT_NACK : GDFU_PKT_ACK, confirmed ? GDFU_NACK_SEQUENCE : 0);
 		return;
 	case GDFU_PKT_DATA:
+		if (has_key && !data_open(&f)) return;   /* in silence */
 		if (has_last && f.sequence == last_seq && f.offset == last_off) {
 			answer(&f, GDFU_PKT_ACK, confirmed);
 			return;
@@ -126,14 +186,22 @@ void node_rx(const uint8_t *raw, size_t len)
 			return;
 		}
 		if (f.offset) {
-			if (f.length % 4 || flashed + f.length > sizeof(image)) abort();
-			memcpy(&image[flashed], f.payload, f.length);
-			flashed += f.length;
+			uint32_t n = air - (has_key ? GDFU_SEAL_TAG_LEN : 0);
+
+			if (node_flash_fails()) {
+				answer(&f, GDFU_PKT_NACK, GDFU_NACK_FLASH);
+				advertise();
+				return;
+			}
+			if (n % 4 || flashed + n > sizeof(image)) abort();
+			memcpy(&image[flashed], f.payload, n);
+			flashed += n;
 		}
-		confirmed += f.length;
+		confirmed += air;
 		last_seq = f.sequence;
 		last_off = f.offset;
 		has_last = true;
+		seen = sim_uptime();
 		answer(&f, GDFU_PKT_ACK, confirmed);
 		return;
 	case GDFU_PKT_FINISH:
@@ -145,6 +213,10 @@ void node_rx(const uint8_t *raw, size_t len)
 		activated = 1;
 		return;
 	case GDFU_PKT_ABORT:
+		if (has_key) {   /* anyone could send it: only the idle clock ends this */
+			answer(&f, GDFU_PKT_NACK, GDFU_NACK_AUTH);
+			return;
+		}
 		answer(&f, GDFU_PKT_ACK, 0);
 		advertise();
 		return;

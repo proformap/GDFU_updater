@@ -43,7 +43,7 @@ writeFileSync(join(dir, "map.c"), `#include "dfu_status.h"\n#include "dfu_transp
 const src = (f) => join(SRC, f);
 execFileSync("cc", ["-std=gnu11", "-Wall", "-I", join(HARNESS, "zephyr-host"), "-I", SRC,
   "-I", HARNESS, join(dir, "map.c"), src("dfu_runner.c"), src("transport_gdfu.c"),
-  src("gdfu_frame.c"), join(HARNESS, "gdfu-run.c"), join(HARNESS, "gdfu-run-node.c"),
+  src("gdfu_keys.c"), src("gdfu_seal.c"), src("gdfu_frame.c"), join(HARNESS, "gdfu-run.c"), join(HARNESS, "gdfu-run-node.c"),
   "-o", join(dir, "run")], { stdio: "inherit" });
 
 function run(args) {

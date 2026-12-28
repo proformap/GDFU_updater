@@ -1,9 +1,10 @@
 /*
- * One whole DFU run on the host, driven by gdfu-run.test.mjs: the real
- * dfu_runner.c, transport_gdfu.c and gdfu_frame.c against a small node.
+ * One whole DFU run on the host, driven by gdfu-run.test.mjs (no key) and
+ * gdfu-sealed-run.test.mjs: the real dfu_runner.c, transport_gdfu.c, gdfu_keys.c, gdfu_seal.c and gdfu_frame.c
+ * against a node, with a client that answers requests for session keys.
  *
  * Replaced here: the radio (gdfu.c), the file system, the display and LED.
- * Time is simulated, so a minute of silence costs nothing.
+ * Time is simulated, so a five-minute wait costs nothing.
  *
  *   gdfu-run name=value ...   -> one line of name=value results
  */
@@ -18,11 +19,19 @@
 #include "dfu_transport.h"
 #include "firmware_map.h"
 #include "gdfu.h"
+#include "gdfu_keys.h"
 #include "gdfu-run.h"
 #include "survey.h"
 
 static struct {
+	int with_key;       /* the run is started with a key */
+	int node_key;       /* the node has one */
+	int wrong;          /* the client derives from another key */
+	int client;         /* how many requests the client answers; -1 = all */
+	int think;          /* ms before its first answer */
 	int size;           /* image bytes */
+	int dat;            /* init packet bytes */
+	int scan;           /* scan_timeout, s */
 	int cut_at;         /* cut the link at this DATA frame; 0 = START; -1 = never */
 	int cut_ms;
 	int cut_type;       /* only frames of this type are lost; 0 = all */
@@ -30,14 +39,19 @@ static struct {
 	int deaf_ms;        /* the node hears nothing this long, from the first START on */
 	int loss;           /* random loss, percent of all frames */
 	int seed;
-	int stop_at;        /* the operator stops at this DATA frame */
+	int stop_at;        /* the operator stops at this DATA frame; 0 = START */
 	int stop_ms;        /* ...or this long after the first START went out */
 	int again_ms;       /* ...and once more, this long after that; 0 = no */
-} o = { .size = 20000, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1, .stop_ms = -1 };
+	int stop_wait;      /* ... or while the run waits for keys */
+	int flash_fail;     /* the node's flash fails at this image write, once */
+	int forge;          /* a forged beacon says that the node has no key */
+} o = { .client = -1, .think = 300, .size = 20000,
+	.dat = 14, .cut_at = -1, .cut_times = 1, .seed = 1, .stop_at = -1, .stop_ms = -1 };
 
 static int64_t s_now = 1;
 static struct app_config s_cfg;
-static int s_final = -1, s_resets, s_data, s_starts, s_busy;
+static int s_final = -1, s_resets, s_asked, s_offers, s_stale, s_data, s_starts;
+static int s_plain, s_busy, s_nack16;
 
 /* ---- air ---------------------------------------------------------------- */
 static struct gdfu_beacon s_row;
@@ -59,8 +73,10 @@ void node_tx(const uint8_t *raw, size_t len)
 	if (lost(f.type)) return;
 	if (f.type == GDFU_PKT_BEACON) {
 		if (!s_armed || s_session) return;
+		if (!s_row_valid) memset(&s_row, 0, sizeof(s_row));
+		if (o.forge) f.length = 2, f.payload[1] = 0;
 		s_row.target_id = f.target_id;
-		s_row.board_id = f.payload[0];
+		s_row.board_id = gdfu_beacon_parse(&f, &s_row.auth);
 		s_row.profile = f.profile;
 		s_row.rssi = -50;
 		s_row.last_seen = s_now;
@@ -69,8 +85,49 @@ void node_tx(const uint8_t *raw, size_t len)
 		   f.sequence == s_sent.sequence) {
 		s_answer = f;
 		s_answered = true;
+		s_nack16 += f.type == GDFU_PKT_NACK && f.offset == GDFU_NACK_AUTH;
 		s_busy += f.type == GDFU_PKT_NACK && f.offset == GDFU_NACK_BUSY;
 	}
+}
+
+int node_flash_fails(void)
+{
+	static int writes;
+
+	return o.flash_fail && ++writes == o.flash_fail;
+}
+
+/* ---- the client ----------------------------------------------------------- */
+static void client(void)
+{
+	static struct gdfu_key_request w;
+	static int64_t since;
+	struct gdfu_key_request cur;
+
+	if (!gdfu_keys_wanted(&cur)) {
+		since = 0;
+		return;
+	}
+	if (!since) {            /* reads the challenge once, then thinks */
+		w = cur;
+		since = s_now;
+		s_asked++;
+		if (o.stop_wait) dfu_runner_stop();
+	}
+	if (o.client >= 0 && s_offers >= o.client) return;
+	if (s_now - since < (s_offers || s_stale ? 300 : o.think)) return;
+
+	struct gdfu_session_keys k = { .target_id = w.target_id };
+
+	memcpy(k.challenge, w.challenge, 16);
+	sys_rand_get(k.nonce, sizeof(k.nonce));
+	node_derive(k.challenge, k.nonce, k.target_id, k.seal.enc, k.seal.mac);
+	if (o.wrong) k.seal.mac[0] ^= 1;
+	int rc = gdfu_keys_offer(&k);
+
+	if (rc == 0) s_offers++;
+	else if (rc == -ESTALE) s_stale++, since = 0;
+	else abort();
 }
 
 /* ---- time ------------------------------------------------------------------- */
@@ -94,6 +151,7 @@ void sim_sleep(int64_t ms)
 {
 	if (s_now > 3 * 3600 * 1000) { fprintf(stderr, "never ends\n"); exit(3); }
 	advance(s_now + ms, NULL);
+	client();
 }
 
 /* ---- gdfu.c --------------------------------------------------------------- */
@@ -109,6 +167,8 @@ int gdfu_send(const struct gdfu_frame *f)
 		if (o.stop_ms >= 0 && !s_stop_at) s_stop_at = s_now + o.stop_ms;
 		s_data = 0;
 		seen = f->sequence;
+		s_plain += f->length != GDFU_SEAL_START_LEN;
+		if (o.stop_at == 0) dfu_runner_stop();
 	}
 	if (f->type == GDFU_PKT_DATA && f->sequence != seen) {
 		seen = f->sequence;
@@ -167,6 +227,20 @@ void gdfu_cancel(void) { s_cancel = true; }
 bool gdfu_cancelled(void) { return s_cancel; }
 void gdfu_cancel_clear(void) { s_cancel = false; }
 
+/* ---- wiping: every place keys were wiped must still be clean at the end ---- */
+static struct gdfu_seal_keys *s_wiped[8];
+#undef gdfu_seal_wipe
+void gdfu_seal_wipe(struct gdfu_seal_keys *k);
+void run_seal_wipe(struct gdfu_seal_keys *k)
+{
+	int i = 0;
+
+	while (i < 8 && s_wiped[i] && s_wiped[i] != k) i++;
+	if (i == 8) abort();
+	s_wiped[i] = k;
+	gdfu_seal_wipe(k);
+}
+
 /* ---- the rest of the board ------------------------------------------------- */
 static uint8_t image_byte(uint32_t i) { return (uint8_t)(i * 7 + (i >> 8) * 13 + 5); }
 int firmware_zip_open(const char *p, struct firmware_bundle *b, char *e, size_t n)
@@ -174,7 +248,7 @@ int firmware_zip_open(const char *p, struct firmware_bundle *b, char *e, size_t 
 	(void)p; (void)e; (void)n;
 	memset(b, 0, sizeof(*b));
 	b->type = FW_TYPE_APPLICATION;
-	b->dat.size = 14;
+	b->dat.size = (uint32_t)o.dat;
 	b->bin.size = (uint32_t)o.size;
 	return 0;
 }
@@ -216,11 +290,14 @@ void dfu_status_reset(void) { s_resets++; }
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; int *v; } opt[] = {
-		{ "size", &o.size }, { "cut_at", &o.cut_at }, { "cut_ms", &o.cut_ms },
+		{ "with_key", &o.with_key }, { "node_key", &o.node_key }, { "wrong", &o.wrong },
+		{ "client", &o.client }, { "think", &o.think }, { "size", &o.size }, { "dat", &o.dat },
+		{ "scan", &o.scan }, { "cut_at", &o.cut_at }, { "cut_ms", &o.cut_ms },
+		{ "deaf_ms", &o.deaf_ms },
 		{ "cut_type", &o.cut_type }, { "cut_times", &o.cut_times },
-		{ "deaf_ms", &o.deaf_ms }, { "loss", &o.loss }, { "seed", &o.seed },
-		{ "stop_at", &o.stop_at }, { "stop_ms", &o.stop_ms },
-		{ "again_ms", &o.again_ms },
+		{ "loss", &o.loss }, { "seed", &o.seed }, { "stop_at", &o.stop_at },
+		{ "stop_ms", &o.stop_ms }, { "again_ms", &o.again_ms },
+		{ "stop_wait", &o.stop_wait }, { "flash_fail", &o.flash_fail }, { "forge", &o.forge },
 	};
 	for (int i = 1; i < argc; i++) {
 		char *eq = strchr(argv[i], '=');
@@ -236,20 +313,24 @@ int main(int argc, char **argv)
 	s_cfg.retries = 5;
 	s_cfg.retry_cooldown = 5;
 	s_cfg.wedge_cooldown = 10;
+	s_cfg.scan_timeout = (uint16_t)o.scan;
 	s_cfg.min_rssi = -100;
-	s_cfg.gdfu_profile = GDFU_PROFILE_868;
-	s_cfg.gdfu_tx_power = 14;
-	node_begin();
+	node_begin(o.node_key);
 
 	char pin[24];
+	s_cfg.gdfu_profile = GDFU_PROFILE_868;
+	s_cfg.gdfu_tx_power = 14;
 	gdfu_pin_format(pin, sizeof(pin), node_id());
 
-	int rc = dfu_runner_start("/lfs1/x.zip", pin);
+	int rc = dfu_runner_start("/lfs1/x.zip", pin, o.with_key);
 	uint32_t len;
 	const uint8_t *img = node_image(&len);
-	int same = len == (uint32_t)o.size;
+	int same = len == (uint32_t)o.size, clean = 1, places = 0;
 
 	for (uint32_t i = 0; same && i < len; i++) same = img[i] == image_byte(i);
+	for (int i = 0; i < 8 && s_wiped[i]; i++, places++)
+		for (size_t j = 0; j < sizeof(*s_wiped[i]); j++)
+			if (((uint8_t *)s_wiped[i])[j]) clean = 0;
 	int64_t end = s_now;
 	/* How long until the node can be found again? */
 	s_armed = true;
@@ -257,9 +338,11 @@ int main(int argc, char **argv)
 	while (!s_row_valid && s_now < end + 60000) advance(s_now + 100, NULL);
 	int64_t free_at = s_row_valid ? s_now - end : -1;
 
-	printf("rc=%d result=%d stopped=%d attempts=%d starts=%d busy=%d erases=%d "
-	       "image=%d booted=%d ms=%lld free=%lld\n",
-	       rc, s_final, s_resets, s_attempts, s_starts, s_busy, node_erases(), same,
-	       node_activated(), (long long)end, (long long)free_at);
+	printf("rc=%d result=%d stopped=%d attempts=%d asked=%d offers=%d stale=%d starts=%d "
+	       "plain=%d busy=%d nack16=%d erases=%d image=%d booted=%d wiped=%d places=%d "
+	       "ms=%lld free=%lld\n",
+	       rc, s_final, s_resets, s_attempts, s_asked, s_offers, s_stale, s_starts,
+	       s_plain, s_busy, s_nack16, node_erases(), same, node_activated(), clean, places,
+	       (long long)end, (long long)free_at);
 	return 0;
 }

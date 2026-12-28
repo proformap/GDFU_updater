@@ -20,8 +20,12 @@
  * the operator picked from a survey (a GDFU target ID, 8 hex digits), and
  * the run reaches that target or fails, without applying `min_rssi`. The
  * string is opaque here and parsed by the transport (dfu_transport.h).
+ *
+ * `with_key`: the client holds the target's key and will answer every request
+ * for session keys (gdfu_keys.h). The run then sends nothing unsealed. Needs a
+ * `pin`, because a key belongs to one target; -EINVAL without one.
  */
-int dfu_runner_start(const char *zip_path, const char *pin);
+int dfu_runner_start(const char *zip_path, const char *pin, bool with_key);
 
 /* True if a DFU sequence is currently active. */
 bool dfu_runner_busy(void);

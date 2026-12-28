@@ -16,7 +16,7 @@ import { dirname, resolve, join } from "node:path";
 import {
   STATE, RESULT, STATE_LABEL, RESULT_LABEL, PAYLOAD_VERSION, HEADER_LEN,
   DFU_STATUS_SERVICE, DFU_STATUS_CHAR, parseDfuStatus, idleStatus,
-  isActive, isTerminal,
+  isActive, isTerminal, NEEDS_PIN,
 } from "../js/lib/dfu-status.js";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -175,6 +175,12 @@ t("FAILED is terminal", failed.terminal === true);
 t("FAILED is not ok", failed.ok === false);
 t("a no-target failure names what to check",
   /gdfu_profile/.test(failed.resultLabel), failed.resultLabel);
+
+/* Not a PIN: NEEDS_PIN is what makes a client ask for one. */
+const keyed = parseDfuStatus(build({ state: STATE.FAILED, result: RESULT.KEY_REQUIRED }));
+t("a node with a key says that it needs one",
+  /needs a key/.test(keyed.resultLabel) && keyed.terminal, keyed.resultLabel);
+t("...and is not mistaken for a PIN prompt", !NEEDS_PIN.has(RESULT.KEY_REQUIRED));
 
 /* COOLDOWN is between attempts and the device is still working — treating it
  * as finished would hide a run that is about to retry. */

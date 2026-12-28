@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gdfu_frame.h"
+
 enum survey_kind {
 	SURVEY_NONE = 0,
 	/* 1 (Bluetooth) and 2 (WiFi) are the parent project's; not built. */
@@ -30,6 +32,9 @@ enum survey_kind {
  * `ble_firmware_mapping` and it is on the configured profile. Computed on
  * the device so the client does not reimplement the mapping grammar. */
 #define SURVEY_F_MATCH  BIT(2)
+/* The target holds a node key and refuses an update that is not sealed with
+ * it. This project's own bit, not the parent's. */
+#define SURVEY_F_AUTH   BIT(3)
 
 #define SURVEY_ID_MAX   32
 #define SURVEY_NAME_MAX 33
@@ -43,6 +48,7 @@ struct survey_row {
 	uint16_t count;
 	uint8_t  channel;               /* the board ID from the beacon */
 	uint8_t  flags;                 /* SURVEY_F_* */
+	struct gdfu_beacon_auth auth;   /* from the latest beacon */
 };
 
 /* Start `kind`. Repeat calls refresh the idle watchdog — which is how a polling client keeps a
