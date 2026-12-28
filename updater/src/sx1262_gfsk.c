@@ -46,6 +46,7 @@ BUILD_ASSERT(DT_NODE_EXISTS(RADIO_NODE),
 #define OP_SET_BUFFER_BASE_ADDR   0x8F
 #define OP_GET_RX_BUFFER_STATUS   0x13
 #define OP_GET_PACKET_STATUS      0x14
+#define OP_GET_RSSI_INST          0x15
 #define OP_WRITE_REGISTER         0x0D
 #define OP_READ_REGISTER          0x1D
 #define OP_WRITE_BUFFER           0x0E
@@ -448,7 +449,18 @@ int sx1262_gfsk_send(const uint8_t *buf, size_t len, uint32_t timeout_ms)
 	return -ETIMEDOUT;
 }
 
-int sx1262_gfsk_recv(uint8_t *buf, size_t cap, uint32_t timeout_ms, int8_t *rssi)
+/* The level on the channel right now, in dBm. Only while receiving. 0 when the
+ * chip did not answer. */
+static int8_t channel_level(void)
+{
+	uint8_t tx[3] = { OP_GET_RSSI_INST, 0, 0 };
+	uint8_t rx[3] = { 0 };
+
+	return xfer(tx, rx, sizeof(tx)) ? 0 : (int8_t)(-(int)rx[2] / 2);
+}
+
+int sx1262_gfsk_recv(uint8_t *buf, size_t cap, uint32_t timeout_ms, int8_t *rssi,
+		     void (*quiet)(int8_t dbm))
 {
 	int rc = standby();
 
@@ -480,8 +492,12 @@ int sx1262_gfsk_recv(uint8_t *buf, size_t cap, uint32_t timeout_ms, int8_t *rssi
 		if (left <= 0) {
 			break;
 		}
-		k_sem_take(&s_irq, K_MSEC(MIN(left, 50)));
+		int woke = k_sem_take(&s_irq, K_MSEC(MIN(left, 50)));
+
 		if (gpio_pin_get_dt(&s_dio1) <= 0) {
+			if (quiet && woke != 0) {
+				quiet(channel_level());
+			}
 			continue;
 		}
 		uint16_t irq = get_irq();

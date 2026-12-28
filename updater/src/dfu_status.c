@@ -47,8 +47,11 @@ static struct bt_uuid_128 status_uuid = BT_UUID_INIT_128(
  * watcher actually reacts to. */
 #define STATUS_PROGRESS_MIN_MS 400
 
+#define LINK_MAX_LEN (2 + DFU_STATUS_LINK_VALUES * DFU_STATUS_LINK_VALUE_LEN)
 #define STATUS_MAX_LEN (DFU_STATUS_HEADER_LEN + DFU_STATUS_NAME_MAX + \
-			DFU_STATUS_FILE_MAX)
+			DFU_STATUS_FILE_MAX + LINK_MAX_LEN)
+/* iOS settles on an ATT MTU of 185. A longer notification is never sent. */
+BUILD_ASSERT(STATUS_MAX_LEN <= 185 - 3);
 
 static struct k_spinlock lock;
 
@@ -67,6 +70,9 @@ static struct {
 	uint32_t t0;          /* uptime at dfu_status_begin() */
 	uint32_t frozen_ms;   /* elapsed at dfu_status_finish() */
 	bool     running;
+	uint8_t  link_rate;
+	uint8_t  link_count;
+	struct link_sample link[DFU_STATUS_LINK_VALUES];   /* oldest first */
 } snap = {
 	.state = DFU_STATUS_IDLE,
 	.result = DFU_STATUS_RESULT_NONE,
@@ -112,6 +118,25 @@ static uint16_t encode(uint8_t *out)
 	memcpy(&out[DFU_STATUS_HEADER_LEN + snap.name_len], snap.file, snap.file_len);
 
 	uint16_t len = DFU_STATUS_HEADER_LEN + snap.name_len + snap.file_len;
+
+	if (snap.link_count) {
+		out[len++] = snap.link_rate;
+		out[len++] = snap.link_count;
+		for (uint8_t i = 0; i < snap.link_count; i++) {
+			const struct link_sample *v = &snap.link[i];
+
+			out[len++] = (uint8_t)v->at;
+			out[len++] = (uint8_t)(v->at >> 8);
+			out[len++] = (uint8_t)v->min;
+			out[len++] = (uint8_t)v->avg;
+			out[len++] = (uint8_t)v->max;
+			out[len++] = (uint8_t)v->noise;
+			out[len++] = (uint8_t)v->noise_max;
+			out[len++] = v->answers;
+			out[len++] = v->resends;
+			out[len++] = v->flags;
+		}
+	}
 
 	k_spin_unlock(&lock, key);
 	return len;
@@ -274,6 +299,7 @@ void dfu_status_begin(uint8_t retries)
 	snap.t0 = k_uptime_get_32();
 	snap.frozen_ms = 0;
 	snap.running = true;
+	snap.link_count = 0;
 	k_spin_unlock(&lock, key);
 
 	mark_dirty(true);
@@ -349,6 +375,33 @@ void dfu_status_progress(uint8_t percent, uint32_t sent, uint32_t total)
 	mark_dirty(false);
 }
 
+void dfu_status_link(const struct link_sample *value, uint8_t rate)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	if (snap.link_count == DFU_STATUS_LINK_VALUES || snap.link_rate != rate) {
+		/* A new rate numbers its windows differently: start over. */
+		uint8_t keep = snap.link_rate == rate ? DFU_STATUS_LINK_VALUES - 1 : 0;
+
+		memmove(&snap.link[0], &snap.link[1], keep * sizeof(snap.link[0]));
+		snap.link_count = keep;
+		snap.link_rate = rate;
+	}
+	snap.link[snap.link_count++] = *value;
+	k_spin_unlock(&lock, key);
+
+	mark_dirty(false);
+}
+
+uint32_t dfu_status_elapsed_ms(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	uint32_t ms = snap.running ? k_uptime_get_32() - snap.t0 : snap.frozen_ms;
+
+	k_spin_unlock(&lock, key);
+	return ms;
+}
+
 void dfu_status_finish(enum dfu_status_result result)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -377,6 +430,7 @@ void dfu_status_reset(void)
 	snap.t0 = k_uptime_get_32();
 	snap.frozen_ms = 0;
 	snap.running = false;
+	snap.link_count = 0;
 	k_spin_unlock(&lock, key);
 
 	mark_dirty(true);

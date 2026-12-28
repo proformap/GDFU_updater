@@ -45,8 +45,12 @@ int sx1262_gfsk_send(const uint8_t *buf, size_t len, uint32_t timeout_ms);
  * length, -EAGAIN when the window closed with nothing, -ECANCELED when
  * sx1262_gfsk_cancel() woke it, or -EIO. A packet failing the PHY CRC is
  * dropped and the wait continues — it was never a frame. `rssi` (may be NULL)
- * receives the sync-word RSSI in dBm. */
-int sx1262_gfsk_recv(uint8_t *buf, size_t cap, uint32_t timeout_ms, int8_t *rssi);
+ * receives the sync-word RSSI in dBm.
+ *
+ * `quiet` (may be NULL) gets the level on the channel, in dBm, about every
+ * 50 ms in which nothing arrived. */
+int sx1262_gfsk_recv(uint8_t *buf, size_t cap, uint32_t timeout_ms, int8_t *rssi,
+		     void (*quiet)(int8_t dbm));
 
 /* Wake a sx1262_gfsk_recv() blocked on another thread. Safe at any time. */
 void sx1262_gfsk_cancel(void);

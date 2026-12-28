@@ -27,6 +27,7 @@ const FIRMWARE_DEFAULTS = {
   scan_timeout: 0,
   /* config.c's apply_defaults(): 864.1 MHz, and GDFU's own 10 dBm. */
   gdfu_profile: 2, gdfu_tx_power: 10,
+  link_rate: 1,
   /* Both default off: auto_flash arms the device at power-on, and
    * fast_charge doubles the current into somebody's cell. A wrong default
    * for either is a device that misbehaves in the field with a config.txt

@@ -47,6 +47,7 @@ static const char kDefaultConfig[] =
 	"auto_flash=0\n"
 	"gdfu_profile=2\n"
 	"gdfu_tx_power=10\n"
+	"link_rate=1\n"
 	"retries=5\n"
 	"min_rssi=-75\n"
 	"retry_cooldown=5\n"

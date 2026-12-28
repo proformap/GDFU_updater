@@ -248,6 +248,38 @@ td.actions button:has(.icon),
   width: 35% !important; animation: indet 1.4s linear infinite;
 }
 
+/* The signal of the link: a small graph with the level, and the whole run
+ * below it. One hue for the level, whatever it is: the scanner's colours call
+ * everything under -75 dBm poor, and a weak link would be all red. */
+.link-spark {
+  display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px;
+  flex: none; padding: 2px 6px; border-radius: 6px;
+  background: none; border: 1px solid transparent; color: var(--fg); cursor: pointer;
+}
+.link-spark:hover, .link-spark[aria-expanded="true"] { border-color: var(--line); }
+.link-now {
+  font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums;
+  min-width: 15ch; text-align: right; white-space: nowrap;
+}
+.link-now.silent { color: var(--danger); }
+.link-now.waiting { color: var(--muted); }
+.link-line  { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.link-band  { fill: var(--accent); opacity: 0.22; }
+.link-gap   { fill: var(--danger); opacity: 0.2; }
+.link-noise { fill: none; stroke: var(--fg); stroke-width: 1.5; stroke-dasharray: 2 3; }
+.link-grid  { fill: none; stroke: var(--line); }
+.link-tick  { font-family: var(--mono); font-size: 10px; fill: var(--muted); }
+.link-chart svg { display: block; }
+.link-legend {
+  display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px;
+  font-size: 11px; color: var(--muted);
+}
+.link-legend .key { display: inline-block; width: 16px; margin-right: 6px; vertical-align: middle; }
+.link-legend .key.line  { border-top: 2px solid var(--accent); }
+.link-legend .key.noise { border-top: 2px dotted var(--fg); }
+.link-legend .key.gap   { height: 9px; background: var(--danger); opacity: 0.35; }
+.link-sum { font-family: var(--mono); color: var(--fg); }
+
 .dfu-watch { font-size: 12px; padding: 4px 10px; }
 .dfu-key { font-size: 12px; padding: 4px 10px; white-space: nowrap; }
 
@@ -288,6 +320,10 @@ td.actions button:has(.icon),
   .dfu-watch .label { display: none; }
   .dfu-stop .label { display: none; }
   .dfu-subject { display: none; }
+  /* The graph goes on a line of its own; beside the figures it squeezed them
+   * into a column one word wide. */
+  .dfu-detail { flex-wrap: wrap; }
+  .dfu-detail .link-spark { flex: 1 0 100%; justify-content: space-between; }
 }
 
 /* --- pairing ---------------------------------------------------- */
