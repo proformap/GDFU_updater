@@ -48,7 +48,8 @@
  * dozen bytes of stores — and the *next* boot logs it normally, on a healthy
  * system, into the file. `.noinit` is not cleared by the C startup code and
  * SRAM survives a soft reset on every part here; the magic guards against a
- * cold boot's garbage being read as a crash.
+ * cold boot's garbage being read as a crash. On the ESP32-S3 that is not
+ * enough, see KEPT_RAM below.
  *
  * ---- Why this replaces CONFIG_RESET_ON_FATAL_ERROR ------------------------
  *
@@ -93,9 +94,19 @@ struct crash_record {
 	char     name[CRASH_NAME_MAX];
 };
 
-/* Deliberately not `static`-initialised: `__noinit` is what keeps the C
- * startup code from clearing it, which is the entire mechanism. */
-static __noinit struct crash_record s_rec;
+/* On the ESP32-S3, MCUboot runs before the application is back and uses the
+ * same SRAM for its own data. Seen on a Heltec V3: `.noinit` at 0x3fcba8f4,
+ * MCUboot's data from 0x3fcb7300 to 0x3fcbeb78. So a record there never
+ * reached the next boot. Neither of them uses the RTC slow memory. */
+#ifdef CONFIG_SOC_SERIES_ESP32S3
+#define KEPT_RAM __attribute__((section(".rtc_noinit")))
+#else
+#define KEPT_RAM __noinit
+#endif
+
+/* Deliberately not `static`-initialised: KEPT_RAM is what keeps the startup
+ * code from overwriting it, which is the entire mechanism. */
+static KEPT_RAM struct crash_record s_rec;
 
 /*
  * RISC-V mcause. The top bit separates interrupts from exceptions, and the
