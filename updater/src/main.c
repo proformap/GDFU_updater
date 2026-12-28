@@ -26,6 +26,7 @@
 
 #include "app.h"
 #include "crash_record.h"
+#include "freeze_watch.h"
 #include "selfconfirm.h"
 #include "config.h"
 #include "ble_tx_power.h"
@@ -397,6 +398,7 @@ int main(void)
 	/* Immediately after, so the two lines read as one story: why we
 	 * restarted, and what killed the run that restarted us. */
 	crash_record_report();
+	freeze_watch_start();
 
 	led_init();
 	led_set_state(LED_STATE_IDLE);

@@ -50,6 +50,12 @@ if(CONFIG_APP_UI)
 endif()
 
 target_sources_ifdef(CONFIG_APP_BT_PAIRING app PRIVATE src/pairing.c)
+if(CONFIG_APP_FREEZE_WATCH)
+  target_sources(app PRIVATE src/freeze_watch.c)
+  # Kernel-private: the interrupt stack and what the interrupt entry saves.
+  set_source_files_properties(src/freeze_watch.c PROPERTIES INCLUDE_DIRECTORIES
+    "${ZEPHYR_BASE}/kernel/include;${ZEPHYR_BASE}/arch/xtensa/include")
+endif()
 
 # The ESP32-S3 Bluetooth driver (hal_espressif, esp32c3/bt.c) sets up the
 # controller functions for encryption and others only if these names are
