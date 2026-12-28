@@ -118,13 +118,14 @@ been exercised on hardware.
 
 ### 3. Flash a target
 
-- **Flash** next to a file: the updater takes the strongest GDFU target it
-  hears above `min_rssi` and sends that file. If `ble_firmware_mapping` has
-  rules, only a target one of them names is taken, so a stranger's node is
-  left alone.
-- **Scan**: lists every GDFU target the updater can hear, with signal
-  strength. Use it to check that a target is in range, or to flash one
-  specific target.
+- **Scan** lists every GDFU target the updater can hear, with its ID and
+  signal strength. Press **Flash…** next to a target, choose the file, check
+  both once more and press **Start update**.
+- **Flash** next to a file opens the same list with the file already chosen,
+  so only the target is left to pick. A target that is not in update mode yet
+  appears in the list as soon as the updater hears it.
+- You choose the target yourself in both cases, so `min_rssi` and
+  `ble_firmware_mapping` do not apply. The last step warns about a weak signal.
 - **Auto flash** chooses the file by the target's name (`GDFU <board> <id>`),
   using the rules in `ble_firmware_mapping` (under **Config**). Use it when
   one updater carries firmware for several kinds of device.
@@ -141,6 +142,38 @@ for a failure.
 application, and a GDFU target has the same name afterwards, so auto-flash
 cannot pick a different file for the second step. Flash a bootloader package
 by hand from the file list, then the application.
+
+### Nodes with a key
+
+A node can have a key. It then takes firmware by radio only from someone who
+has this key. **This needs a bootloader with support for node keys.**
+[gdfu-bootloader](https://github.com/jbrazio/gdfu-bootloader) has it on its
+`dev` branch, not in a release yet, and no released node firmware can set a key
+yet. Nodes without a key are updated as before.
+
+The scanner marks nodes with a key as **KEY**.
+
+1. Choose the node and the file, as above.
+2. Enter the key in the last step. The form works with password managers:
+   user name = node ID, password = key.
+3. Keep the page open and connected until the update ends. Each new attempt
+   needs the key again, and the page supplies it.
+
+The key stays in the browser. It is not stored and not sent to the updater,
+which only gets keys for one attempt.
+
+**Auto flash** cannot update such a node. If the updater picks one, the node
+refuses, nothing is erased, and the run ends.
+
+What the key does not do:
+
+- It does not protect against someone who has the node in hand. Firmware over
+  USB does not ask for the key.
+- Jamming can still interrupt an update. The node may then have no
+  application until a later update succeeds.
+- The Bluetooth link to the updater is not encrypted. Someone nearby who
+  records it during an update can disturb or replace that one update. They do
+  not learn the node's key.
 
 ### 4. When something goes wrong
 

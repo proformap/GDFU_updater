@@ -2,11 +2,12 @@ import { ref, computed } from "../vue.js";
 import {
   scannerOpen, scanEntries, scanning, scanError, closeScanner,
   scanKinds, scanAuto, setScanAuto, refreshScan, scanRefreshing,
-  entries, path, fileInfo, inspectFile, flashToTarget, dfuActive,
-  deviceTransports,
+  entries, path, fileInfo, inspectFile, dfuActive, scanFile,
+  deviceTransports, openStart, keyBlocked,
 } from "../store.js";
-import { rssiBand, RSSI_BANDS, SURVEY_KIND, SURVEY_FLAG } from "../lib/smp-client.js";
+import { rssiBand, RSSI_BANDS, SURVEY_KIND, SURVEY_FLAG, targetAuth } from "../lib/smp-client.js";
 import { transportForName, transportsFromMask, TRANSPORT } from "../lib/firmware-image.js";
+import { nodeIdOf } from "../lib/node-key.js";
 import { fmtSize, joinPath } from "../lib/format.js";
 import { onEscape } from "../lib/dialog.js";
 import Icon from "./Icon.js";
@@ -26,11 +27,13 @@ import IconCycle from "./IconCycle.js";
  * updater's SX1262 at the frequency gdfu_profile selects. The row's id is
  * `gdfu:<target id>`, which trigger_dfu takes as a pin.
  *
- * ---- Manual mode -----------------------------------------------------
+ * ---- Updating a node -------------------------------------------------
  *
- * The same list is the way to flash one specific target. Flashing from here
- * bypasses `ble_firmware_mapping` and `min_rssi` on the device: the
- * operator has overruled selection by choosing.
+ * The same list is how a node is updated: node, file, then KeyDialog with the
+ * key and the start. Flash next to a file opens it with the file chosen
+ * (`scanFile`), and only the node is left to pick. This bypasses
+ * `ble_firmware_mapping` and `min_rssi` on the device: the operator has
+ * overruled selection by choosing.
  *
  * ---- Why the bands are what they are ---------------------------------
  *
@@ -50,6 +53,10 @@ export default {
      * pickers side by side invite flashing the wrong row. */
     const picking = ref("");
 
+    /* Two nodes of one kind have the same name, so the ID is what tells them
+     * apart. Without its prefix, as on the node's label. */
+    const shortId = (id) => { try { return nodeIdOf(id); } catch { return id; } };
+
     /* null until the device answers; assume the radio is there until then. */
     const hasGdfu = computed(() =>
       scanKinds.value === null || (scanKinds.value & (1 << SURVEY_KIND.GDFU)) !== 0);
@@ -66,9 +73,14 @@ export default {
           bandLabel: band.label,
           bandIcon: band.icon,
           label: e.name || "(unnamed)",
+          shortId: shortId(e.id),
           /* Computed on the device against ble_firmware_mapping: would
            * auto-flash take this target? The grammar lives there only. */
           match: (e.fl & SURVEY_FLAG.MATCH) !== 0,
+          /* Null for a node without a key, and also for every node when the
+           * updater's firmware is too old to say. A node that does have
+           * one then refuses the plain update, before erasing anything. */
+          auth: targetAuth(e),
         };
       }).sort((a, b) => (b.match - a.match) || (b.rssi - a.rssi)));
 
@@ -86,9 +98,10 @@ export default {
 
     /* Why a row's Flash button is greyed out, for its tooltip — empty when
      * it is not. A disabled control with a reason, never an absent one. */
-    const flashBlocked = () => {
+    const flashBlocked = (row) => {
       if (dfuActive.value) return "A firmware update is already running.";
       if (!supported.value) return "This updater reports no SX1262 radio.";
+      if (row.auth) return keyBlocked(row.auth);
       return "";
     };
 
@@ -102,24 +115,29 @@ export default {
       }
     }
 
-    async function pick(row, cand) {
-      const ok = await flashToTarget(cand.full, row.id, row.label);
-      if (ok) picking.value = "";
+    const fileName = computed(() => scanFile.value.split("/").pop());
+
+    function start(row, full) {
+      picking.value = "";
+      openStart(full, row, row.auth);
     }
+    const choose = (row) =>
+      scanFile.value ? start(row, scanFile.value) : togglePick(row.id);
+    const otherFile = () => { scanFile.value = ""; };
 
     return {
       scannerOpen, scanning, scanError, closeScanner, rows, hasGdfu,
-      picking, togglePick, candidates, pick, fmtSize,
+      picking, choose, candidates, start, fmtSize, scanFile, fileName, otherFile,
       RSSI_BANDS, dfuActive, scanAuto, setScanAuto, refreshScan, scanRefreshing,
       flashBlocked, supported,
     };
   },
   template: /* html */ `
     <div id="scanner-overlay" v-if="scannerOpen" @click.self="closeScanner">
-      <div class="cfg-modal" role="dialog" aria-modal="true" aria-label="Nearby GDFU targets">
+      <div class="cfg-modal" role="dialog" aria-modal="true" aria-label="Update a node">
 
         <div class="cfg-head">
-          <span class="title">NEARBY GDFU TARGETS</span>
+          <span class="title">UPDATE A NODE</span>
           <span class="scan-state" :class="{ live: scanning }">
             {{ scanning ? "scanning…" : "idle" }}
           </span>
@@ -136,15 +154,12 @@ export default {
             targets. Check the radio module and the boot log.
           </div>
 
-          <p class="scan-legend">
-            <IconCycle :names="['radar']" :size="18" :playing="scanning"/>
-            GDFU bootloaders heard on this updater's LoRa radio, at the
-            frequency <code>gdfu_profile</code> selects. Every packet is
-            acknowledged and resent on loss, so a weak link is slower rather
-            than fatal.
-            <span class="band excellent">Excellent</span> is −70 dBm or better,
-            <span class="band good">Good</span> down to −75,
-            <span class="band poor">Poor</span> below that.
+          <p class="scan-what" v-if="scanFile">
+            <span>Choose the node for <b>{{ fileName }}</b></span>
+            <button class="small" @click="otherFile">Other file…</button>
+          </p>
+          <p class="scan-what" v-else>
+            <span>Choose the node, then the file.</span>
           </p>
 
           <div class="cfg-banner warn" v-if="scanError">{{ scanError }}</div>
@@ -181,6 +196,10 @@ export default {
                 <tr class="scan-row" :class="[r.band, { hit: r.match }]">
                   <td class="scan-name">
                     {{ r.label }}
+                    <span class="scan-badge" v-if="r.auth"
+                          title="Only accepts an update from someone who has its key">KEY</span>
+                    <!-- Only on a narrow screen, where the ID column is gone. -->
+                    <code class="scan-id-under">{{ r.shortId }}</code>
                   </td>
                   <td class="scan-sig-cell" :title="r.bandLabel + ' — best ' + r.best + ' dBm over ' + r.n + ' sightings'">
                     <!-- The flex box is this span and not the <td>. A cell
@@ -202,11 +221,11 @@ export default {
                          it into Cancel would label the way out with the icon
                          for the thing being backed out of. -->
                     <button class="small"
-                            :disabled="!!flashBlocked()"
-                            :title="flashBlocked()"
-                            @click="togglePick(r.id)">
-                      <Icon v-if="picking !== r.id" name="bolt_boost" :size="16"/>
-                      {{ picking === r.id ? "Cancel" : "Flash…" }}
+                            :disabled="!!flashBlocked(r)"
+                            :title="flashBlocked(r)"
+                            @click="choose(r)">
+                      <Icon v-if="picking !== r.id && !scanFile" name="bolt_boost" :size="16"/>
+                      {{ picking === r.id ? "Cancel" : scanFile ? "Choose" : "Flash…" }}
                     </button>
                   </td>
                 </tr>
@@ -216,7 +235,7 @@ export default {
                       No .zip firmware packages on the device. Upload one first.
                     </p>
                     <button v-for="c in candidates" :key="c.full"
-                            class="scan-file" @click="pick(r, c)"
+                            class="scan-file" @click="start(r, c.full)"
                             :disabled="c.info && c.info.flashable === false">
                       <span class="scan-file-name">{{ c.name }}</span>
                       <span class="muted">
@@ -230,6 +249,18 @@ export default {
               </template>
             </tbody>
           </table>
+
+          <!-- Below the list: the nodes are what this was opened for. -->
+          <p class="scan-legend">
+            <IconCycle :names="['radar']" :size="18" :playing="scanning"/>
+            GDFU bootloaders heard on this updater's LoRa radio, at the
+            frequency <code>gdfu_profile</code> selects. Every packet is
+            acknowledged and resent on loss, so a weak link is slower rather
+            than fatal.
+            <span class="band excellent">Excellent</span> is −70 dBm or better,
+            <span class="band good">Good</span> down to −75,
+            <span class="band poor">Poor</span> below that.
+          </p>
         </div>
 
         <div class="cfg-foot">

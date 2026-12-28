@@ -94,7 +94,7 @@ export default {
            that not work — and before Reboot, which is the thing you reach for
            after diagnosing rather than instead of it. -->
       <button class="icon-btn" :disabled="!connected || dfuActive"
-              @click="openScanner" :title="scanTitle" aria-label="Scan">
+              @click="openScanner()" :title="scanTitle" aria-label="Scan">
         <Icon name="radar"/><span class="label">Scan</span>
       </button>
       <button class="icon-btn" :disabled="!connected" @click="reboot"

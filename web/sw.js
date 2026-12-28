@@ -55,7 +55,7 @@
  * app's shell and cached firmware. */
 const CACHE_PREFIX = "gdfu-updater-";
 const CACHE = "gdfu-updater-v10";
-const SHELL_DIGEST = "802b8d6351e427a5";
+const SHELL_DIGEST = "99859ebe26917dee";
 
 /*
  * The release firmware staged by CI at firmware/. Kept in its own cache,
@@ -97,8 +97,10 @@ const PRECACHE = [
   "js/lib/firmware-manifest.js",
   "js/lib/format.js",
   "js/lib/intel-hex.js",
+  "js/lib/key-session.js",
   "js/lib/log-file.js",
   "js/lib/mcuboot-image.js",
+  "js/lib/node-key.js",
   "js/lib/nordic-dfu-serial.js",
   "js/lib/esptool.js",
   "js/lib/md5.js",
@@ -118,6 +120,7 @@ const PRECACHE = [
   "js/components/FlashDialog.js",
   "js/components/Icon.js",
   "js/components/IconCycle.js",
+  "js/components/KeyDialog.js",
   "js/components/LogPane.js",
   "js/components/LogViewer.js",
   "js/components/MappingEditor.js",
