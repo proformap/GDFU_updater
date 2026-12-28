@@ -20,7 +20,7 @@ config APP_FREEZE_WATCH
 	  update over a weak link. Set in that board's .conf only.
 
 config APP_FREEZE_TEST
-	bool "Hang on purpose once after the start"
+	bool "Hang on purpose twice after the start"
 	depends on APP_FREEZE_WATCH
 	help
 	  To check that the above works. Never in a build for use.

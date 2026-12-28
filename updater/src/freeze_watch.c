@@ -9,6 +9,7 @@
  *    chip. No record then, but main.c logs WATCHDOG as the reset cause.
  */
 #include "freeze_watch.h"
+#include "kept_ram.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -30,8 +31,7 @@ LOG_MODULE_REGISTER(freeze, LOG_LEVEL_INF);
 #define FREEZE_MAGIC 0x465A5231u   /* "FZR1" */
 #define DEPTH 12
 
-/* Survives the restart like the record in crash_record.c. */
-static __noinit struct {
+static KEPT_RAM struct {
 	uint32_t magic;
 	uint32_t uptime_ms;
 	uint32_t n;
@@ -138,18 +138,46 @@ K_THREAD_DEFINE(s_alive_tid, 768, alive_thread, NULL, NULL, NULL,
 		K_LOWEST_APPLICATION_THREAD_PRIO, 0, 0);
 
 #ifdef CONFIG_APP_FREEZE_TEST
-/* Hang on purpose, once: only while there is no record from the last run. */
+/* Hang on purpose, twice: first in a loop, and in the run after that with
+ * interrupts locked. The run after those two is a normal one. */
+#define TEST_LOCKED 0x54535431u
+#define TEST_DONE   0x54535432u
+static KEPT_RAM uint32_t s_test;
+
 static void hang_thread(void *a, void *b, void *c)
 {
+	const bool locked = s_test == TEST_LOCKED;
+
 	ARG_UNUSED(a); ARG_UNUSED(b); ARG_UNUSED(c);
-	LOG_WRN("test build: hanging on purpose now");
-	k_msleep(500);
+	k_msleep(10000);
+	LOG_WRN("test build: hanging on purpose now, %s",
+		locked ? "interrupts locked" : "in a loop");
+	k_msleep(1000);
+	if (locked) {
+		s_test = TEST_DONE;
+		(void)irq_lock();
+	}
 	for (;;) {
 		k_busy_wait(50);
 	}
 }
 K_THREAD_DEFINE(s_hang_tid, 2048, hang_thread, NULL, NULL, NULL,
 		K_PRIO_PREEMPT(7), 0, SYS_FOREVER_MS);
+
+static void test_start(bool froze)
+{
+	if (froze) {
+		s_test = TEST_LOCKED;
+	} else if (s_test == TEST_DONE) {
+		s_test = 0;
+		LOG_WRN("test build: both hangs done");
+		return;
+	} else {
+		s_test = 0;
+	}
+	k_thread_name_set(s_hang_tid, "hang_test");
+	k_thread_start(s_hang_tid);
+}
 #endif
 
 void freeze_watch_start(void)
@@ -185,8 +213,6 @@ void freeze_watch_start(void)
 		FROZEN_AFTER_MS / 1000, s_wdt_channel >= 0 ? "on" : "NOT on");
 
 #ifdef CONFIG_APP_FREEZE_TEST
-	if (!froze) {
-		k_thread_start(s_hang_tid);
-	}
+	test_start(froze);
 #endif
 }

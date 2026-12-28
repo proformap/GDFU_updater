@@ -45,7 +45,7 @@
  * overflow, and littlefs is the last thing to run on a stack that just ran out.
  *
  * So the handler only fills a `__noinit` struct — no locks, no drivers, a few
- * dozen bytes of stores — and the *next* boot logs it normally, on a healthy
+ * dozen bytes of stores (kept_ram.h says where on which chip) — and the *next* boot logs it normally, on a healthy
  * system, into the file. `.noinit` is not cleared by the C startup code and
  * SRAM survives a soft reset on every part here; the magic guards against a
  * cold boot's garbage being read as a crash.
@@ -62,6 +62,7 @@
  */
 
 #include "crash_record.h"
+#include "kept_ram.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/fatal.h>
@@ -93,9 +94,10 @@ struct crash_record {
 	char     name[CRASH_NAME_MAX];
 };
 
-/* Deliberately not `static`-initialised: `__noinit` is what keeps the C
- * startup code from clearing it, which is the entire mechanism. */
-static __noinit struct crash_record s_rec;
+/* Deliberately not `static`-initialised: KEPT_RAM is what keeps the C
+ * startup code, and on the ESP32-S3 the bootloader, from overwriting it,
+ * which is the entire mechanism. */
+static KEPT_RAM struct crash_record s_rec;
 
 /*
  * RISC-V mcause. The top bit separates interrupts from exceptions, and the
