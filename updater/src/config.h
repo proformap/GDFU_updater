@@ -96,8 +96,8 @@ struct app_config {
 	 * protocol's own; raising it is a regulatory decision for the band. */
 	int8_t   gdfu_tx_power;
 
-	/* Signal values a second during a transfer, 0..5, for the log and the
-	 * web client (link_meter.h). 0 = do not measure. */
+	/* Signal values a second during a transfer, 0..5, for the web client
+	 * and a detailed log (link_meter.h). 0 = do not measure. */
 	uint8_t  link_rate;
 };
 

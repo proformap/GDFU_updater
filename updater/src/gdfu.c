@@ -327,7 +327,12 @@ bool gdfu_survey_active(void)
 
 /* ---- Signal during a session --------------------------------------------- */
 
-/* Several values share a log line: on this firmware the log goes to flash. */
+/*
+ * The web client gets every value. The log goes to flash, and each batch of
+ * lines costs an erased block there, so it gets one line in this time. A
+ * detailed run logs every value, several to a line.
+ */
+#define LINK_LOG_S      10
 #define LINK_LOG_VALUES 5
 
 /* Only touched by the thread that holds the session. */
@@ -337,18 +342,36 @@ static bool     s_sent_any;
 static char     s_link_line[160];
 static size_t   s_link_len;
 static unsigned s_link_values;
+static bool     s_detailed;
+static uint16_t s_line_from;            /* the window the open line began with */
+static struct link_sum s_line, s_whole; /* that line, and the session */
 
 static void link_log_flush(void)
 {
-	if (s_link_values) {
+	if (s_link_values && s_detailed) {
 		LOG_INF("link %s", s_link_line);
+	} else if (s_link_values) {
+		link_sum_text(&s_line, s_link_line, sizeof(s_link_line));
+		LOG_INF("link %u s: %s, %u resends", s_line_from / s_meter.rate,
+			s_link_line, s_line.resends);
 	}
+	memset(&s_line, 0, sizeof(s_line));
 	s_link_len = 0;
 	s_link_values = 0;
 }
 
 static void link_log(const struct link_sample *v)
 {
+	if (!s_detailed) {
+		if (s_link_values++ == 0) {
+			s_line_from = v->at;
+		}
+		if ((uint16_t)(v->at - s_line_from) + 1u >= LINK_LOG_S * s_meter.rate) {
+			link_log_flush();
+		}
+		return;
+	}
+
 	char *p = &s_link_line[s_link_len];
 	size_t room = sizeof(s_link_line) - s_link_len;
 	int n = 0;
@@ -392,13 +415,23 @@ static void link_tick(void)
 static void link_noise(int8_t dbm)
 {
 	link_meter_noise(&s_meter, dbm);
+	link_sum_noise(&s_line, dbm);
+	link_sum_noise(&s_whole, dbm);
 }
 
-static void link_begin(uint8_t rate)
+static void link_begin(uint8_t rate, bool detailed)
 {
 	link_meter_init(&s_meter, rate);
 	s_sent_any = false;
-	if (s_meter.rate) {
+	s_detailed = detailed;
+	s_link_len = 0;
+	s_link_values = 0;
+	memset(&s_line, 0, sizeof(s_line));
+	memset(&s_whole, 0, sizeof(s_whole));
+	if (s_meter.rate && !detailed) {
+		LOG_INF("link: every %d s, weakest/average/strongest answer",
+			LINK_LOG_S);
+	} else if (s_meter.rate) {
 		LOG_INF("link: %u a second, weakest/average/strongest dBm of the "
 			"answers; n = average/peak noise when none came; r = resends",
 			s_meter.rate);
@@ -417,7 +450,16 @@ static void link_end(void)
 
 /* ---- Sessions ---------------------------------------------------------- */
 
-int gdfu_session_begin(const struct app_config *cfg)
+void gdfu_session_signal(char *buf, size_t len)
+{
+	if (s_meter.rate) {
+		link_sum_text(&s_whole, buf, len);
+	} else {
+		snprintf(buf, len, "not measured");
+	}
+}
+
+int gdfu_session_begin(const struct app_config *cfg, bool detailed)
 {
 	uint32_t hz = gdfu_profile_hz(cfg->gdfu_profile);
 
@@ -441,7 +483,7 @@ int gdfu_session_begin(const struct app_config *cfg)
 		atomic_clear(&s_session);
 		k_sem_give(&s_wake);
 	} else {
-		link_begin(cfg->link_rate);
+		link_begin(cfg->link_rate, detailed);
 	}
 	return rc;
 }
@@ -479,9 +521,11 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms,
 	}
 	const bool measure = s_meter.rate != 0;
 
+	const bool resend = s_sent_any && f->sequence == s_last_seq;
+
 	link_tick();
-	link_meter_sent(&s_meter, f->type == GDFU_PKT_START,
-			s_sent_any && f->sequence == s_last_seq);
+	link_meter_sent(&s_meter, f->type == GDFU_PKT_START, resend);
+	s_line.resends += resend;
 	s_sent_any = true;
 	s_last_seq = f->sequence;
 
@@ -533,6 +577,12 @@ int gdfu_exchange(const struct gdfu_frame *f, uint32_t timeout_ms,
 		    reply->session_id == f->session_id &&
 		    reply->sequence == f->sequence) {
 			link_meter_answer(&s_meter, dbm);
+			/* START's answer comes at the target's own power, so
+			 * in an average it would look like a better link. */
+			if (f->type != GDFU_PKT_START) {
+				link_sum_answer(&s_line, dbm);
+				link_sum_answer(&s_whole, dbm);
+			}
 			return 0;
 		}
 		/* A late answer to an earlier frame, or another session's

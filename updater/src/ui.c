@@ -628,7 +628,7 @@ static void start_run(void)
 	char path[sizeof(BUNDLE_DIR) + NAME_MAX_UI];
 
 	snprintf(path, sizeof(path), BUNDLE_DIR "/%s", s_file.name);
-	int rc = dfu_runner_start(path, s_target.id, false);
+	int rc = dfu_runner_start(path, s_target.id, false, false);
 
 	if (rc) {
 		LOG_WRN("start %s -> %s: rc=%d", path, s_target.id, rc);

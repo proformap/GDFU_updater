@@ -129,7 +129,7 @@ t("the store reads scanning/entries/kinds",
 t("survey ids are the GDFU transport's pin format",
   /gdfu_pin_format/.test(survC) && /gdfu_pin_parse/.test(tpGdfu));
 t("the client sends the id back verbatim",
-  /fsxTriggerDfu\(\s*[A-Za-z.]+\s*,\s*[A-Za-z.]+\s*\)/.test(store) &&
+  (store.match(/fsxTriggerDfu\(p\.path, p\.addr, (true|false), detailed\)/g) ?? []).length === 2 &&
   !/\b(addr|id)\s*\.\s*(replace|toUpperCase|toLowerCase|split)/.test(dialog + store));
 
 /* --- 3. the one radio ---------------------------------------------------- */

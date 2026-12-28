@@ -32,6 +32,9 @@ export default {
     const error = ref("");
     const errorBox = ref(null);
     const sendButton = ref(null);
+    /* Read when the form is sent. It is drawn anew, and so unticked, every
+     * time the form opens. */
+    const detailBox = ref(null);
     const busy = ref(false);
     const copied = ref("");
 
@@ -97,7 +100,7 @@ export default {
       if (!keyPrompt.value.fingerprint) {
         error.value = "";
         busy.value = true;
-        try { await startWithoutKey(); }
+        try { await startWithoutKey(detailBox.value.checked); }
         catch (e) { error.value = e.message; }
         finally { busy.value = false; }
         return;
@@ -105,12 +108,13 @@ export default {
       const typed = keyField.value.value;
       /* Read now: the redraw below puts this node's ID back into the field. */
       const name = idField.value.value.trim();
+      const detailed = !!detailBox.value?.checked;
       keyField.value.value = "";
       keyLength = 0;
       error.value = "";
       busy.value = true;
       try {
-        await submitNodeKey(typed);
+        await submitNodeKey(typed, detailed);
       } catch (e) {
         error.value = e.message;
         /* A manager with several nodes fills in the entry that was picked. */
@@ -140,7 +144,7 @@ export default {
     const copyKey = () => copy("key", keyField.value.value.trim());
 
     return {
-      keyPrompt, nodeIdOf, keyField, idField, error, errorBox, sendButton, busy, copied,
+      keyPrompt, nodeIdOf, keyField, idField, error, errorBox, sendButton, detailBox, busy, copied,
       close, back, weak, submit, onKeyInput, copyId, copyKey,
     };
   },
@@ -182,6 +186,11 @@ export default {
                      autocapitalize="off" autocorrect="off" spellcheck="false">
             </div>
             </template>
+            <label class="key-detail" v-if="!keyPrompt.resume"
+                   title="Logs every loss and every signal value, for all tries of this update">
+              <input type="checkbox" ref="detailBox">
+              Detailed log for this update
+            </label>
 
             <div class="cfg-banner err" role="alert" ref="errorBox" v-if="error">{{ error }}</div>
 

@@ -251,8 +251,9 @@ export const CONFIG_SCHEMA = [
     def: 1,
     min: 0,
     max: 5,
-    desc: `How often the page and the log get a value for the signal of the link
-           while a node is being updated. Each one sums up all answers since the
+    desc: `How often this page gets a value for the signal of the link while a
+           node is being updated. The log gets one line every 10 seconds, or
+           every value if you tick the detailed log. Each value sums up all answers since the
            last: weakest, average and strongest. When none came, it is the noise
            on the channel. Only this updater's side is measured, not how well
            the node hears it. 0 turns it off. Older firmware ignores this.`,

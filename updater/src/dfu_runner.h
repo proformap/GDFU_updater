@@ -24,8 +24,11 @@
  * `with_key`: the client holds the target's key and will answer every request
  * for session keys (gdfu_keys.h). The run then sends nothing unsealed. Needs a
  * `pin`, because a key belongs to one target; -EINVAL without one.
+ *
+ * `detailed`: a detailed log, for this run with all its tries only.
  */
-int dfu_runner_start(const char *zip_path, const char *pin, bool with_key);
+int dfu_runner_start(const char *zip_path, const char *pin, bool with_key,
+		     bool detailed);
 
 /* True if a DFU sequence is currently active. */
 bool dfu_runner_busy(void);

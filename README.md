@@ -179,7 +179,10 @@ What the key does not do:
 
 - **Log** reads the updater's log files (`/lfs1/LOG.0000`–`LOG.0002`).
   **Watch log** on the banner streams it live. If the updater crashed, the
-  next boot's log names the thread and the address.
+  next boot's log names the thread and the address. After every try of an
+  update, lines starting with `summary:` give its result in numbers. For every
+  single loss and signal value, tick **Detailed log for this update** when you
+  start it.
 - **Scan** tells "out of range" from "wrong frequency" from "no rule for
   this name": all three report "no target found".
 - **Config** edits `/lfs1/config.txt`. Each key is explained behind its (i);
@@ -215,7 +218,7 @@ project works here: keys this build does not know are kept and ignored.
 |---|---|---|
 | `gdfu_profile` | 2 | Frequency: 1 = 433.175 MHz, 2 = 864.100 MHz, 3 = 915.000 MHz. Must match the target's bootloader; a mismatch looks exactly like "no target found". |
 | `gdfu_tx_power` | 10 dBm | SX1262 output, 10–22 dBm, before any external amplifier. The target is told to use the same power. Going above 10 is a regulatory decision for your band. |
-| `link_rate` | 1 | Values per second for the signal of the link during an update, 0–5, shown in the web client and written to the log. 0 turns it off. |
+| `link_rate` | 1 | Values per second for the signal of the link during an update, 0–5, shown in the web client. The log gets one line every 10 s. 0 turns both off. |
 | `auto_flash` | 0 | Start a run on power-up, with no client. Needs `ble_firmware_mapping`. |
 | `ble_firmware_mapping` | empty | Rules from target name to file, e.g. `rak4631:rak4631*.zip \| xiao:xiao_*.zip`. The first rule whose name part occurs in `GDFU <board> <id>` wins; `*` and `?` work in the file part, and if several files match, the last in alphabetical order wins. The name is the parent project's. |
 | `min_rssi` | −75 dBm | Ignore weaker beacons. Does not apply to a target picked in the scanner. |

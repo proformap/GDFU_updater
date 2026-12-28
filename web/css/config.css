@@ -492,6 +492,7 @@ a.flash-note { color: var(--accent); }
   background: var(--card); color: var(--fg);
 }
 .key-line input:focus { border-color: var(--accent); }
+.key-detail { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); }
 .key-more { margin-top: 12px; font-size: 13px; color: var(--muted); }
 .key-more summary { cursor: pointer; }
 .key-more p { margin: 8px 0 0; }

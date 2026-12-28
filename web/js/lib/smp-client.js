@@ -612,10 +612,13 @@ export class SmpClient extends EventTarget {
    * SESSION_KEY would ignore the flag and send the update unsealed, so it is
    * asked first and refused here.
    *
+   * `detailed` asks for a detailed log of this run. Older firmware ignores it.
+   *
    * Rejects when the run did not start. The device says so in `err`, which
    * request() does not look at. */
-  async fsxTriggerDfu(path, addr = "", withKey = false) {
+  async fsxTriggerDfu(path, addr = "", withKey = false, detailed = false) {
     const req = { path };
+    if (detailed) req.detail = true;
     if (addr) req.addr = addr;
     if (withKey) {
       try {

@@ -72,6 +72,7 @@ const btn = (label, root = d) => [...root.querySelectorAll("button")].find((b) =
 const press = async (b) => { b.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true })); await wait(); };
 const form = () => d.querySelector("#key-overlay form");
 const keyIn = () => d.querySelector('#key-overlay input[type="password"]');
+const detail = () => d.querySelector('#key-overlay .key-detail input');
 const errText = () => d.querySelector("#key-overlay .cfg-banner.err")?.textContent ?? "";
 const enter = async (key) => { keyIn().value = key; await press(form().querySelector('button[type="submit"]')); };
 const leaving = () => !w.dispatchEvent(new w.Event("beforeunload", { cancelable: true }));
@@ -105,7 +106,7 @@ T.scan(); await wait();
   await press(btn("Flash…", by("Plain")));
   await press(d.querySelector(".scan-file"));
   t("a node without a key gets the same last step, without a key field",
-    !!form() && !keyIn() && !form().querySelector("input") && !T.calls.trigger.length);
+    !!form() && !keyIn() && form().querySelectorAll("input").length === 1 && !!detail() && !T.calls.trigger.length);
   t("...with file, node and ID",
     /repeater_gdfu\.zip to .*Plain ?, ID 0A0B0C0D/.test(form().querySelector(".key-what").textContent.replace(/\s+/g, " ")),
     form().querySelector(".key-what").textContent.replace(/\s+/g, " "));
@@ -116,7 +117,7 @@ T.scan(); await wait();
   T.triggerError = ""; T.calls.trigger.length = 0;
   await press(btn("Start update"));
   t("...and it starts this node, without a key and without another question",
-    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", "gdfu:0A0B0C0D"]]) &&
+    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", "gdfu:0A0B0C0D", false, false]]) &&
     !asked.length && !form());
   T.calls.trigger.length = 0;
 }
@@ -192,9 +193,13 @@ t("Escape closes the form and starts nothing", !form() && !T.held() && !T.calls.
 T.wanted = { id: PIN, fingerprint: V.fingerprint, challenge: CHAL };
 await openForm();
 t("the form opens empty again", keyIn().value === "" && !errText());
+t("the detailed log is off", detail().checked === false);
+detail().checked = true;
+await enter("FF" + KEY.slice(2));
+t("...and stays ticked after a wrong key", detail().checked === true && !T.calls.trigger.length);
 await enter(KEY.toLowerCase());
-t("the right key starts the run for this node, with a key",
-  JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", PIN, true]]) && !form());
+t("the right key starts the run for this node, with a key and the detailed log",
+  JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", PIN, true, true]]) && !form());
 t("the key is held, and the page warns before it is left", T.held() && leaving());
 await feed(STATE.SCANNING);
 t("no keys go out before the updater asks", T.calls.offers.length === 0 && T.held());
@@ -241,6 +246,7 @@ await press(btn("Enter key…"));
 t("...but not before the updater names the node", !form() && /not waiting/.test(T.lines().join()));
 T.wanted = { id: PIN, fingerprint: V.fingerprint, challenge: CHAL };
 await press(btn("Enter key…"));
+t("no choice of log for a run that has started", !!form() && !detail());
 await enter("FF" + KEY.slice(2));
 t("a wrong key is refused here too", /not the key/.test(errText()) && !T.calls.offers.length);
 await enter(KEY);
@@ -297,8 +303,8 @@ T.calls.trigger.length = 0;
   await press(btn("Flash…", rowOf("01020304")));
   await press(d.querySelector(".scan-file"));
   await enter(KEY);
-  t("the right key starts the run for exactly this node",
-    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", PIN, true]]) && !form());
+  t("the right key starts the run for exactly this node, and the detailed log is off again",
+    JSON.stringify(T.calls.trigger) === JSON.stringify([["/lfs1/repeater_gdfu.zip", PIN, true, false]]) && !form());
 
   await feed(STATE.SCANNING);
   T.calls.inspects.length = 0;

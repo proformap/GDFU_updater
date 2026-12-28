@@ -892,11 +892,11 @@ export function backToNodes() {
 }
 
 /* Start an update of a node without a key. Throws with a sentence for the form. */
-export async function startWithoutKey() {
+export async function startWithoutKey(detailed = false) {
   const p = keyPrompt.value;
   if (!p) return;
   try {
-    await smp.fsxTriggerDfu(p.path, p.addr);
+    await smp.fsxTriggerDfu(p.path, p.addr, false, detailed);
   } catch (e) {
     log(`DFU trigger: ${e.message}`, "err");
     throw new Error(`The update did not start: ${e.message}.`);
@@ -907,7 +907,7 @@ export async function startWithoutKey() {
 
 /* Check the key, then start the run or answer the one that waits. Throws with
  * a sentence for the form, and holds no key then. */
-export async function submitNodeKey(text) {
+export async function submitNodeKey(text, detailed = false) {
   const p = keyPrompt.value;
   if (!p) return;
   const key = parseNodeKey(text);
@@ -932,7 +932,7 @@ export async function submitNodeKey(text) {
   }
   try {
     /* Held before this, because the board can ask before its answer is here. */
-    await smp.fsxTriggerDfu(p.path, p.addr, true);
+    await smp.fsxTriggerDfu(p.path, p.addr, true, detailed);
   } catch (e) {
     forgetNodeKey();
     log(`DFU trigger: ${e.message}`, "err");
