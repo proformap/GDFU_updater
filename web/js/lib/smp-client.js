@@ -116,7 +116,49 @@ const GRP_ERR = {
       "to the one already running, so there is nothing to swap",
     "active slot not known",
   ],
+  /* enum fs_mgmt_err_code_t, fs_mgmt.h, also in enum order and asserted
+   * against the header by fsx-mgmt.test.mjs. */
+  [8 /* FS */]: [
+    "ok",
+    "unknown error",
+    "invalid file name",
+    "no such file",
+    "that is a directory",
+    "the file could not be opened",
+    "seek failed",
+    "read failed",
+    "truncate failed",
+    "delete failed",
+    "write failed",
+    "invalid offset",
+    "offset is past the end of the file",
+    "no such checksum type",
+    "no such mount point",
+    "the file system is read-only",
+    "the file is empty",
+    "the file could not be closed",
+  ],
+  /* Our own group: a positive errno, as Zephyr numbers them. */
+  [64 /* FSX */]: {
+    2: "no such file or directory",
+    5: "input/output error",
+    16: "busy",
+    17: "already exists",
+    22: "invalid argument",
+    28: "no space left",
+    90: "the directory is not empty",
+    134: "not supported",
+  },
 };
+/* FS_MGMT_ERR_FILE_NOT_FOUND */
+export const FS_ERR_NOT_FOUND = 3;
+
+/* Is this answer a refusal? There are two forms: a bare `rc`, and from
+ * protocol version 1 on `err: { group, rc }` **without** an `rc` next to it.
+ * Only the first was looked at once, and reading a file that was gone then
+ * gave an empty file instead of an error. */
+export const isSmpError = (body) =>
+  !!body && typeof body === "object" && (!!body.rc || !!body.err?.rc);
 
 /* Human-readable text for an SMP failure. `body.err` is `{ group, rc }`. */
 export function describeSmpError(group, cmd, body) {
@@ -124,8 +166,9 @@ export function describeSmpError(group, cmd, body) {
   const g = body?.err?.group;
   const grc = body?.err?.rc;
   const specific = (g !== undefined && GRP_ERR[g]?.[grc]) || null;
-  const generic = MGMT_ERR[rc] ?? `rc=${rc}`;
-  const detail = specific ? `${specific} (${generic})` : generic;
+  const generic = rc === undefined ? null : MGMT_ERR[rc] ?? `rc=${rc}`;
+  const detail = specific && generic ? `${specific} (${generic})`
+    : specific ?? generic ?? `error ${grc}`;
   return `${detail} [group ${group}, cmd ${cmd}]`;
 }
 export const OS_ID  = { ECHO: 0, RESET: 5, INFO: 7 };
@@ -429,7 +472,7 @@ export class SmpClient extends EventTarget {
     clearTimeout(p.timeout);
     try {
       const body = CBOR.decode(payload);
-      if (body && typeof body === "object" && "rc" in body && body.rc !== 0) {
+      if (isSmpError(body)) {
         const err = new Error(describeSmpError(hdr.group, hdr.cmd, body));
         err.rc = body.rc;
         err.groupRc = body.err?.rc;
