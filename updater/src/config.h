@@ -95,6 +95,10 @@ struct app_config {
 	 * target otherwise transmits at a compiled-in 10 dBm). Default 10, the
 	 * protocol's own; raising it is a regulatory decision for the band. */
 	int8_t   gdfu_tx_power;
+
+	/* Signal values a second during a transfer, 0..5, for the log and the
+	 * web client (link_meter.h). 0 = do not measure. */
+	uint8_t  link_rate;
 };
 
 /* Reset to defaults, then overlay config.txt if present. Returns true if

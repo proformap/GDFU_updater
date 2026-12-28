@@ -1,7 +1,8 @@
 import { ref, computed, watch } from "../vue.js";
-import { dfuStatus, dfuRate, openLogView, stopDfu, stopping, keyMissing, resumeWithKey } from "../store.js";
+import { dfuStatus, dfuRate, openLogView, stopDfu, stopping, keyMissing, resumeWithKey, linkHistory } from "../store.js";
 import { STATE } from "../lib/dfu-status.js";
 import Icon from "./Icon.js";
+import { LinkSpark, LinkChart } from "./LinkSignal.js";
 
 /*
  * The banner that answers "is this thing doing anything?".
@@ -25,7 +26,7 @@ import Icon from "./Icon.js";
  */
 export default {
   name: "DfuStatus",
-  components: { Icon },
+  components: { Icon, LinkSpark, LinkChart },
   setup() {
     const dismissed = ref(false);
 
@@ -105,7 +106,14 @@ export default {
       ? "Open the device log, streaming live"
       : "Open the device log for this run");
 
+    /* Nothing to show with older firmware, or with link_rate 0. */
+    const hasLink = computed(() => linkHistory.value.length > 0);
+    const linkLive = computed(() => [STATE.STARTING, STATE.UPLOADING, STATE.VALIDATING]
+      .includes(s.value.state));
+    const linkOpen = ref(false);
+
     return {
+      hasLink, linkLive, linkOpen,
       status: s, show, determinate, barPercent, tone, detail, subject,
       dismissed, openLog, logLabel, logTitle, STATE, stopDfu, stopping,
       keyMissing, resumeWithKey,
@@ -144,7 +152,9 @@ export default {
         <span>{{ detail }}</span>
         <span class="grow"></span>
         <span v-if="status.terminal" class="dfu-result">{{ status.resultLabel }}</span>
+        <LinkSpark v-if="hasLink" :live="linkLive" :open="linkOpen" @toggle="linkOpen = !linkOpen"/>
       </div>
+      <LinkChart v-if="hasLink && linkOpen"/>
     </div>
   `,
 };

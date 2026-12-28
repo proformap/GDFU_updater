@@ -6,7 +6,7 @@
  * Web Bluetooth stack. State that the UI renders is mirrored into refs here.
  */
 
-import { reactive, ref, computed, watch } from "./vue.js";
+import { reactive, ref, shallowRef, computed, watch } from "./vue.js";
 import { SmpClient, SURVEY_KIND, foreignAppReason } from "./lib/smp-client.js";
 import { parseNodeKey, keyFingerprint, isUsableFingerprint, nodeIdOf } from "./lib/node-key.js";
 import { KeySession } from "./lib/key-session.js";
@@ -23,6 +23,7 @@ import { inspectFirmware, isFirmwareName, transportsFromMask,
          unsupportedReason }
   from "./lib/firmware-image.js";
 import { isLogPath } from "./lib/log-file.js";
+import { addLink } from "./lib/link-signal.js";
 import { idleStatus, STATE as DFU_STATE }
   from "./lib/dfu-status.js";
 
@@ -144,6 +145,35 @@ export const dfuActive = computed(() => dfuStatus.value.active);
 /* Bytes/s, derived here rather than on the device: the firmware would have to
  * carry a second clock to report it, and the client already sees every sample. */
 export const dfuRate = ref(0);
+/* The signal over the current run, or the last one (lib/link-signal.js).
+ * Replaced on every new value, never changed in place. */
+export const linkHistory = shallowRef([]);
+/* That run: when it began by this clock, and what it is about. For the way back
+ * from a lost connection: the updater goes on without us, and the graph then
+ * only has a hole. */
+let linkRun = { began: 0, about: "" };
+function sameLinkRun(next, prev) {
+  /* While connected the device's own clock is enough, and better: values can
+   * reach a page that was asleep long after they were sent. */
+  if (prev.state !== DFU_STATE.IDLE) return !prev.terminal && next.elapsedMs >= prev.elapsedMs;
+  return Math.abs(Date.now() - next.elapsedMs - linkRun.began) < 10000;
+}
+function noteLink(next, prev) {
+  const about = `${next.target}|${next.file}`;
+  if (next.active) {
+    if (!sameLinkRun(next, prev)) {
+      linkHistory.value = [];
+      linkRun.began = Date.now() - next.elapsedMs;
+    }
+    linkRun.about = about;
+  } else if (!next.terminal || about !== linkRun.about || !linkHistory.value.length) {
+    /* Stopped, or the result of a run this page did not see: its last seconds
+     * alone would pass for the whole of it. */
+    linkHistory.value = [];
+    return;
+  }
+  linkHistory.value = addLink(linkHistory.value, next.link, next.elapsedMs);
+}
 
 export const progress = reactive({
   shown: false,
@@ -224,6 +254,7 @@ smp.addEventListener("dfustatus", (e) => {
         next.ok ? "ok" : "err");
   }
 
+  noteLink(next, prev);
   dfuStatus.value = next;
 
   if (!next.active) {

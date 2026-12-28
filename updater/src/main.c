@@ -341,11 +341,11 @@ int main(void)
 	const struct app_config *cfg = app_config_current();
 	LOG_INF("cfg %s: gdfu_profile=%u gdfu_tx_power=%d retries=%u "
 		"min_rssi=%d retry_cooldown=%u wedge_cooldown=%u "
-		"scan_timeout=%u ble_tx_power=%d",
+		"scan_timeout=%u ble_tx_power=%d link_rate=%u",
 		cfg_loaded ? "loaded" : "(defaults)",
 		cfg->gdfu_profile, cfg->gdfu_tx_power, cfg->retries,
 		cfg->min_rssi, cfg->retry_cooldown, cfg->wedge_cooldown,
-		cfg->scan_timeout, cfg->ble_tx_power);
+		cfg->scan_timeout, cfg->ble_tx_power, cfg->link_rate);
 	LOG_INF("cfg: auto_flash=%d fast_charge=%d (%s)",
 		cfg->auto_flash, cfg->fast_charge,
 		battery_charge_current_selectable() ? "selectable"

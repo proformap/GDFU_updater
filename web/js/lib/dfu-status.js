@@ -19,6 +19,9 @@ export const DFU_STATUS_CHAR    = "da2e782c-fbce-4e01-ae9e-261174997c48";
 
 export const PAYLOAD_VERSION = 1;
 export const HEADER_LEN = 20;
+/* One signal value: struct link_sample in updater/src/link_meter.h. */
+export const LINK_VALUE_LEN = 10;
+const LINK_F_START = 1;
 
 /* enum dfu_status_state */
 export const STATE = {
@@ -160,6 +163,31 @@ export function isTerminal(state) {
   return state === STATE.DONE || state === STATE.FAILED;
 }
 
+/* The newest signal values, after the names: { rate, samples }, oldest first.
+ * Null when there are none, which is also what firmware from before them
+ * sends. A block cut short is null too: a level made of half a value would
+ * look like a real one. */
+function parseLink(bytes, dv, at) {
+  const rate = bytes[at], count = bytes[at + 1];
+  if (!rate || !count || bytes.length < at + 2 + count * LINK_VALUE_LEN) return null;
+  const samples = [];
+  for (let i = 0; i < count; i++) {
+    const o = at + 2 + i * LINK_VALUE_LEN;
+    samples.push({
+      at: dv.getUint16(o, true),
+      min: dv.getInt8(o + 2),
+      avg: dv.getInt8(o + 3),
+      max: dv.getInt8(o + 4),
+      noise: dv.getInt8(o + 5),
+      noisePeak: dv.getInt8(o + 6),
+      answers: bytes[o + 7],
+      resends: bytes[o + 8],
+      starting: (bytes[o + 9] & LINK_F_START) !== 0,
+    });
+  }
+  return { rate, samples };
+}
+
 /* `bytes` is a Uint8Array of the notification or read value.
  *
  * Throws on a payload this client cannot read. Refusing is the point: the
@@ -206,6 +234,7 @@ export function parseDfuStatus(bytes) {
     elapsedMs: dv.getUint32(16, true),
     target,
     file,
+    link: parseLink(bytes, dv, HEADER_LEN + nameLen + fileLen),
     active: isActive(state),
     terminal: isTerminal(state),
     ok: state === STATE.DONE,
@@ -230,6 +259,7 @@ export function idleStatus() {
     elapsedMs: 0,
     target: "",
     file: "",
+    link: null,
     active: false,
     terminal: false,
     ok: false,

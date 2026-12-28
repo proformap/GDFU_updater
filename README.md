@@ -215,6 +215,7 @@ project works here: keys this build does not know are kept and ignored.
 |---|---|---|
 | `gdfu_profile` | 2 | Frequency: 1 = 433.175 MHz, 2 = 864.100 MHz, 3 = 915.000 MHz. Must match the target's bootloader; a mismatch looks exactly like "no target found". |
 | `gdfu_tx_power` | 10 dBm | SX1262 output, 10–22 dBm, before any external amplifier. The target is told to use the same power. Going above 10 is a regulatory decision for your band. |
+| `link_rate` | 1 | Values per second for the signal of the link during an update, 0–5, shown in the web client and written to the log. 0 turns it off. |
 | `auto_flash` | 0 | Start a run on power-up, with no client. Needs `ble_firmware_mapping`. |
 | `ble_firmware_mapping` | empty | Rules from target name to file, e.g. `rak4631:rak4631*.zip \| xiao:xiao_*.zip`. The first rule whose name part occurs in `GDFU <board> <id>` wins; `*` and `?` work in the file part, and if several files match, the last in alphabetical order wins. The name is the parent project's. |
 | `min_rssi` | −75 dBm | Ignore weaker beacons. Does not apply to a target picked in the scanner. |

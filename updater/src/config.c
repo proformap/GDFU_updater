@@ -44,6 +44,7 @@ static void apply_defaults(struct app_config *c)
 	c->fast_charge    = false;
 	c->gdfu_profile   = 2;
 	c->gdfu_tx_power  = 10;
+	c->link_rate      = 1;
 }
 
 /* ---- small string helpers --------------------------------------------- */
@@ -99,6 +100,8 @@ static void apply_kv(struct app_config *c, const char *key, const char *val)
 	} else if (!strcmp(key, "gdfu_tx_power")) {
 		/* The target's SET_TX_POWER range: it NACKs outside 10..22. */
 		if (n >= 10 && n <= 22) c->gdfu_tx_power = (int8_t)n;
+	} else if (!strcmp(key, "link_rate")) {
+		if (n >= 0 && n <= 5) c->link_rate = (uint8_t)n;
 	} else {
 		/* Includes the parent project's BLE/WiFi keys, so one
 		 * config.txt can be shared. */

@@ -172,6 +172,13 @@ jobs:
       - name: DFU status wire-format tests
         run: node web/test/dfu-status.test.mjs
 
+      # The signal during a transfer: link_meter.c compiled and fed readings,
+      # then the page's side of the same values.
+      - name: Link signal tests
+        run: |
+          node web/test/link-meter.test.mjs
+          node web/test/link-signal.test.mjs
+
       # The USB flasher that reaches a board over a serial port. The target
       # cannot be watched while it is being written, so the framing,
       # checksums, block sizes and sequence numbers are driven here against a
