@@ -183,6 +183,12 @@ jobs:
         # Compiles updater/src/gdfu_frame.c on the runner.
         run: node web/test/gdfu.test.mjs
 
+      # A whole update on a simulated clock: how long it keeps trying when the
+      # target hears badly, and that this erases nothing twice. Compiles the
+      # real runner and transport.
+      - name: GDFU update run tests
+        run: node web/test/gdfu-run.test.mjs
+
       - name: Nordic serial DFU tests
         run: node web/test/nordic-dfu-serial.test.mjs
 
