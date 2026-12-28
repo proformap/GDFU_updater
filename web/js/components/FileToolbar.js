@@ -1,7 +1,7 @@
 import { ref, computed } from "../vue.js";
 import {
   connected, refresh, uploadFiles, openConfig, autoFlash, reboot, openFlash,
-  openLogView, dfuActive, openScanner,
+  openLogView, dfuActive, openScanner, busy, pairedDevices, forgetDevices,
 } from "../store.js";
 import Icon from "./Icon.js";
 
@@ -55,7 +55,7 @@ export default {
     return {
       connected, refresh, picker, onPick, openConfig, autoFlash, reboot,
       openFlash, openLogView, flashTitle, dfuActive, logTitle, openScanner,
-      scanTitle,
+      scanTitle, busy, pairedDevices, forgetDevices,
     };
   },
   template: /* html */ `
@@ -100,6 +100,14 @@ export default {
       <button class="icon-btn" :disabled="!connected" @click="reboot"
               title="Reboot the updater" aria-label="Reboot">
         <Icon name="restart_alt"/><span class="label">Reboot</span>
+      </button>
+      <!-- Only with pairing. The same as "Paired devices" on the display, for
+           boards that have none. -->
+      <button v-if="connected && pairedDevices !== null" class="icon-btn"
+              :disabled="dfuActive || busy" @click="forgetDevices"
+              :title="'Forget all paired phones and computers (' + pairedDevices + ')'"
+              aria-label="Forget devices">
+        <Icon name="trash"/><span class="label">Forget devices</span>
       </button>
 
       <span class="grow"></span>

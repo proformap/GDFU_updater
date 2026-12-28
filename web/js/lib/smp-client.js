@@ -7,6 +7,7 @@
  *   "disconnected"                       — GATT link dropped
  *   "stream"       detail { available }  — fsx_stream discovery result
  *   "dfustatus"    detail { status }     — live DFU progress from the device
+ *   "phase"        detail { phase }      — how far connect() is (PHASE)
  *
  * Protocol layers, innermost first:
  *   ATT Write Command  →  SMP frame (8-B header + CBOR)  →  mgmt group/cmd
@@ -19,6 +20,7 @@ import { BATTERY_SERVICE, BATTERY_CHAR, parseBattery } from "./battery-status.js
 import {
   DFU_STATUS_SERVICE, DFU_STATUS_CHAR, parseDfuStatus,
 } from "./dfu-status.js";
+import { PHASE } from "./pairing.js";
 
 export const SMP_SERVICE = "8d53dc1d-1db7-4cd3-868b-8a527460aa84";
 export const SMP_CHAR    = "da2e7828-fbce-4e01-ae9e-261174997c48";
@@ -246,6 +248,10 @@ export class SmpClient extends EventTarget {
     this._dfuStatusWarned = false;
     this.streamAckResolver = null;
 
+    this.phase = PHASE.CHOOSE;
+    this._lost = null;             // rejects a connect() whose link dropped
+    this._onGone = () => this._gone();
+
     /* Serializes the writeValueWithoutResponse fragment stream when
      * multiple SMP requests are in flight concurrently. Without this,
      * two callers' fragments would interleave on L2CAP and the peer
@@ -265,34 +271,65 @@ export class SmpClient extends EventTarget {
   get connected() { return !!this.char; }
 
   /* ---- connection ---- */
+  _setPhase(phase) {
+    this.phase = phase;
+    this.dispatchEvent(new CustomEvent("phase", { detail: { phase } }));
+  }
+
+  _gone() {
+    this.log("disconnected", "err");
+    this.char = null;
+    this.streamCtrl = null;
+    this.streamData = null;
+    /* Drop the handle without calling stopNotifications — the link is gone
+     * and the call would only throw. The firmware disables its backend on
+     * disconnect anyway. */
+    this.logChar = null;
+    this._logSink = null;
+    this.dfuStatusChar = null;
+    this._onDfuStatusValue = null;
+    this.batteryChar = null;
+    this._onBatteryValue = null;
+    this._lost?.(new Error("the updater closed the connection"));
+    this.dispatchEvent(new CustomEvent("disconnected"));
+  }
+
+  /* On failure `phase` says how far it got; the caller then disconnects. */
   async connect() {
+    this._setPhase(PHASE.CHOOSE);
     this.device = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SMP_SERVICE] }],
       optionalServices: [SMP_SERVICE, STREAM_SERVICE, LOG_SERVICE,
                          DFU_STATUS_SERVICE, BATTERY_SERVICE],
     });
-    this.device.addEventListener("gattserverdisconnected", () => {
-      this.log("disconnected", "err");
-      this.char = null;
-      this.streamCtrl = null;
-      this.streamData = null;
-      /* Drop the handle without calling stopNotifications — the link is gone
-       * and the call would only throw. The firmware disables its backend on
-       * disconnect anyway. */
-      this.logChar = null;
-      this._logSink = null;
-      this.dfuStatusChar = null;
-      this._onDfuStatusValue = null;
-      this.batteryChar = null;
-      this._onBatteryValue = null;
-      this.dispatchEvent(new CustomEvent("disconnected"));
-    });
+    /* The same function every time: the browser hands out the same device
+     * object again, and a new listener per try would report one lost link
+     * several times. */
+    this.device.addEventListener("gattserverdisconnected", this._onGone);
 
+    /* An updater closes the link after a failed pairing. Not every browser is
+     * known to end the call that was waiting for it. */
+    const lost = new Promise((_, reject) => { this._lost = reject; });
+    try {
+      return await Promise.race([this._open(), lost]);
+    } finally {
+      this._lost = null;
+    }
+  }
+
+  async _open() {
+    this._setPhase(PHASE.LINK);
     const gatt = await this.device.gatt.connect();
     this.gatt = gatt;
     const svc = await gatt.getPrimaryService(SMP_SERVICE);
-    this.char = await svc.getCharacteristic(SMP_CHAR);
-    await this.char.startNotifications();
+    const char = await svc.getCharacteristic(SMP_CHAR);
+    /* The first thing an updater with pairing refuses to a stranger. The
+     * browser then asks for the code, and this waits until that is done. */
+    this._setPhase(PHASE.PAIR);
+    await char.startNotifications();
+    if (!gatt.connected) throw new Error("the updater closed the connection");
+    this._setPhase(PHASE.SETUP);
+    this.char = char;
     this.char.addEventListener("characteristicvaluechanged",
       (e) => this._onNotify(e.target.value));
 
@@ -325,6 +362,7 @@ export class SmpClient extends EventTarget {
     this._dfuStatusWarned = false;
     await this.startDfuStatus();
 
+    this._setPhase(PHASE.READY);
     return this.device.name || "(unnamed)";
   }
 
@@ -558,6 +596,11 @@ export class SmpClient extends EventTarget {
    * had BLE, and that assumption warns rather than falsely reassures. */
   fsxCaps() {
     return this.request(MGMT_OP.READ_REQ, GRP.FSX, FSX_ID.CAPS, {});
+  }
+  /* Forget every paired device. The updater answers first, then closes this
+   * link. Error code 8 (not supported): firmware without pairing. */
+  fsxForget() {
+    return this.request(MGMT_OP.WRITE_REQ, GRP.FSX, FSX_ID.FORGET, {});
   }
   /* Read the battery, on a board that has one to read.
    *

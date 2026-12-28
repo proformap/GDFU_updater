@@ -173,13 +173,13 @@ t("the refusal names the parent and where to go",
   const { smp } = storeMod;
   const run = async (caps) => {
     const calls = [];
-    smp.connect = async () => { calls.push("connect"); return "Wio Tracker L1 Updater"; };
+    smp.connect = async () => { calls.push("connect"); smp.char = {}; return "Wio Tracker L1 Updater"; };
     smp.fsxCaps = async () => {
       calls.push("caps");
       if (caps === null) throw new Error("no such command");
       return caps;
     };
-    smp.disconnect = () => { calls.push("disconnect"); };
+    smp.disconnect = () => { calls.push("disconnect"); smp.char = null; };
     smp.osBoard = async () => { calls.push("osBoard"); return "wio_tracker_l1/nrf52840"; };
     smp.startBatteryStatus = async () => true;
     smp.fsxList = async () => { calls.push("list"); return { entries: [] }; };
