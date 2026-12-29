@@ -539,10 +539,10 @@ t("STAGED_PART_NAME is derived from PART_LAYOUT",
         const src = readFileSync(join(ROOT, rel), "utf8");
         /* A board without MCUboot has one image: it starts at
          * code_partition, which is both `low` and `slot0`, and must end
-         * below the filesystem, which is `limit` — 0xF4000 there would let
-         * a grown image run over the packages. With MCUboot, as before. */
+         * below the pairings, which is `limit` — 0xF4000 there would let
+         * a grown image run over them and the packages. With MCUboot, as before. */
         const geometry = row.mcuboot === "false"
-          ? [["low", "code"], ["slot0", "code"], ["limit", "lfs"]]
+          ? [["low", "code"], ["slot0", "code"], ["limit", "storage"]]
           : [["low", "boot"], ["slot0", "slot0"]];
         for (const [key, node] of geometry) {
           const want = partAddr(src, node);

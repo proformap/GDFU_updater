@@ -26,10 +26,11 @@
  *
  * The 788K application region is split:
  *
- *   0x027000   40K  boot_partition   MCUboot
+ *   0x027000   36K  boot_partition   MCUboot
+ *   0x030000    4K  pairing_page_0   half of storage_partition
  *   0x031000  388K  slot0_partition  (image-0)
  *   0x092000  388K  slot1_partition  (image-1)
- *   0x0F3000    4K  (alignment slack)
+ *   0x0F3000    4K  pairing_page_1   the other half
  *   0x0F4000   48K  the UF2 bootloader  unchanged
  *
  * 388 KB against a ~350 KB image is 90% full, which is still the thinnest
@@ -44,20 +45,14 @@
  * storage_partition above it, and it left the board at 95% full once
  * CONFIG_BT_SMP arrived. Three reclaims, none of which cost a capability:
  *
- *   - **storage_partition, 32K, was never written.** The comment here used to
- *     say it must not move because "CONFIG_SETTINGS=y with no explicit backend
- *     can land there" — which is true of the NVS backend and is not what this
- *     build has. `CONFIG_SETTINGS_FILE=y` picks the *file* backend, at
- *     `CONFIG_SETTINGS_FILE_PATH="/settings/run"` — a path that does not exist
- *     on this device at all, since the only mount is /lfs1. Nothing in
- *     updater/src/ calls settings_* either, and BT_SETTINGS is off because
- *     bonding is (see prj.conf). So there was nothing on it to discard: the
- *     reasoning was right about NVS and wrong about this build.
- *   - **MCUboot had 48K for a 33,892 B image.** 40K leaves ~7 KB of headroom,
- *     which is more than that image has moved in the life of this project.
- *   - **4K of alignment slack** above slot1, which is still there because the
- *     two slots must be equal and page-aligned; 0xC3000 does not halve onto a
- *     4 KB boundary.
+ *   - **storage_partition, 32K, was never written.** Nothing used the settings
+ *     API then. Pairings are kept there now, in 8 KB: storage_partition is back
+ *     as two single pages (nrf52840_pairing_flash.dtsi).
+ *   - **MCUboot had 48K for a 33,892 B image.** It got 40K, and 36K since its
+ *     last page holds pairings. That leaves ~3 KB; an image that outgrows it
+ *     fails to link.
+ *   - **4K above slot1**, left over because the two slots must be equal and
+ *     page-aligned. Pairings use it now.
  *
  * **This moved slot0 from 0x33000 to 0x31000**, so a board carrying the old
  * layout needs a full merged.uf2 rather than an OTA — an OTA writes slot1,
@@ -93,15 +88,21 @@
 
 /delete-node/ &code_partition;
 /delete-node/ &boot_partition;
-/* Reclaimed into the slots — see above. Nothing on this device ever wrote it:
- * the settings backend here is CONFIG_SETTINGS_FILE, not NVS. */
+/* Redefined below, in another place. */
 /delete-node/ &storage_partition;
 
 &flash0 {
 	partitions {
 		boot_partition: partition@27000 {
 			label = "mcuboot";
-			reg = <0x00027000 DT_SIZE_K(40)>;
+			reg = <0x00027000 DT_SIZE_K(36)>;
+		};
+
+		/* The two halves of storage_partition:
+		 * nrf52840_pairing_flash.dtsi. */
+		pairing_page_0: partition@30000 {
+			label = "pairing-0";
+			reg = <0x00030000 DT_SIZE_K(4)>;
 		};
 
 		slot0_partition: partition@31000 {
@@ -112,6 +113,11 @@
 		slot1_partition: partition@92000 {
 			label = "image-1";
 			reg = <0x00092000 DT_SIZE_K(388)>;
+		};
+
+		pairing_page_1: partition@f3000 {
+			label = "pairing-1";
+			reg = <0x000f3000 DT_SIZE_K(4)>;
 		};
 
 		/* The Adafruit UF2 bootloader. Read-only and never written by

@@ -50,6 +50,7 @@ if(CONFIG_APP_UI)
 endif()
 
 target_sources_ifdef(CONFIG_APP_BT_PAIRING app PRIVATE src/pairing.c)
+target_sources_ifdef(CONFIG_APP_SPLIT_FLASH app PRIVATE src/split_flash.c)
 if(CONFIG_APP_FREEZE_WATCH)
   target_sources(app PRIVATE src/freeze_watch.c)
   # Kernel-private: the interrupt stack and what the interrupt entry saves.

@@ -41,7 +41,7 @@ built for the same frequency profile as the updater's `gdfu_profile`.
 | Heltec Wireless Stick Lite V3 (WSL3) | 4.3 MB (internal flash) | verified on hardware (GDFU works) |
 | Heltec WiFi LoRa 32 V4 (R8 variant) | 12.3 MB (internal flash) | verified on hardware (GDFU works); on-device screen and one-button UI |
 | Heltec WiFi LoRa 32 V4 (V4.2 and V4.3) | 12.3 MB (internal flash) | builds; **not tested on hardware** |
-| Heltec Mesh Node T096 | 544 KB (internal flash): one package at a time | boots on hardware (radio, BLE, filesystem, battery); screen, button and GDFU not yet tried. Updated over USB only |
+| Heltec Mesh Node T096 | 528 KB (internal flash): one package at a time | boots on hardware (radio, BLE, filesystem, battery); screen, button and GDFU not yet tried. Updated over USB only |
 | Elecrow ThinkNode M1 | 2 MB | verified on hardware (GDFU works); e-paper screen and two-button UI |
 | Heltec WiFi LoRa 32 V3 | 4.3 MB (internal flash) | verified on hardware (GDFU works); screen and one-button UI only tried on a WSL3 with an SSD1306 module wired in |
 | B&Q Consulting Station G2 | 12.3 MB (internal flash) | boots on hardware (radio, BLE, filesystem, screen driver); screen content, button and GDFU not yet tried. **About 1 W at the antenna at the lowest setting** (see below); no battery gauge, no status LED |
@@ -187,25 +187,26 @@ What the key does not do:
 
 ### Bluetooth pairing
 
-**On for the ESP32-S3 boards since v1.5.** The nRF52840 boards
-(RAK4631, Heltec T096, Wio Tracker L1, XIAO nRF52840, ThinkNode M1) do not have
-it yet, because they would forget every device at each restart.
+**On for every board.** The ESP32-S3 boards have it since v1.5, the nRF52840
+boards (RAK4631, Heltec T096, Wio Tracker L1, XIAO nRF52840, ThinkNode M1) since
+the version after v1.6.
 
-Updaters without pairing connect as before. Anyone nearby can then connect to
-them or listen in, and the web client marks them **Not protected**.
+Updaters with older firmware connect without pairing. Anyone nearby can then
+connect to them or listen in, and the web client marks them **Not protected**.
 
 With pairing, only paired phones and computers can use the updater, and the
 link is encrypted. Each one is paired once:
 
 1. Press **Connect** and pick the updater.
 2. The updater and your phone or computer show the same six digits. Confirm in
-   the window that opens, and hold the updater's button (tap it for no). If the
-   window asks for the digits instead, type them in.
+   the window that opens, and hold the updater's button (tap it for no). On the
+   Wio Tracker L1, press the joystick (left for no). If the window asks for the
+   digits instead, type them in.
 3. The code is good for one try and about 30 seconds.
 
-**Boards without a display** (XIAO ESP32S3, Wireless Stick Lite V3) show the
-code over USB, and you type it in: connect the updater to the computer, open **Where
-do I find it?** on the page and press **Show the code from USB**, then press
+**Boards without a display** (XIAO ESP32S3, Wireless Stick Lite V3, RAK4631,
+XIAO nRF52840) show the code over USB, and you type it in: connect the updater
+to the computer, open **Where do I find it?** on the page and press **Show the code from USB**, then press
 **Connect**. A serial monitor at 115200 baud works too.
 
 | Problem | What to do |
@@ -217,18 +218,20 @@ do I find it?** on the page and press **Show the code from USB**, then press
 
 The updater remembers up to four devices; a fifth replaces the oldest.
 
-**Updating from v1.4 or older over Bluetooth:** pair right after the update.
-The new firmware is kept only once a paired device has connected; until then
-the next restart brings the old one back. Have a USB cable ready for a board
+**Updating from firmware without pairing over Bluetooth:** pair right after the
+update. The new firmware is kept only once a paired device has connected; until
+then the next restart brings the old one back. Have a USB cable ready for a board
 without a display.
 
 What pairing does not do: someone who has the updater in hand and a USB cable
 can read the stored Bluetooth keys, or install other firmware.
 
-Tried with a Heltec V3 only, in Brave on a Mac and in Bluefy on an iPhone. The
-settings are in `updater/socs/esp32s3_procpu.conf`. For a test build of an
-nRF52840 board with pairing, use `pairing-test.conf`, and for the RAK4631 and
-Heltec T096 also `pairing-small.conf`.
+Tried with a Heltec V3 only, in Brave on a Mac and in Bluefy on an iPhone. **Not
+yet tried on any nRF52840 board.** The settings are in `updater/prj.conf`.
+
+**Heltec T096:** the first update to firmware with pairing erases the stored
+package, the logs and `config.txt`. Pairing needs some of their space. Save
+`config.txt` first.
 
 ### 4. When something goes wrong
 

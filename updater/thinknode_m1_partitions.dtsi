@@ -22,7 +22,7 @@
  *   0x026000   40K  boot_partition          MCUboot
  *   0x030000  388K  slot0_partition         image-0
  *   0x091000  388K  slot1_partition         image-1
- *   0x0F2000    8K  (slack: two equal page-aligned slots)
+ *   0x0F2000    8K  storage_partition       paired devices (NVS)
  *   0x0F4000   48K  the UF2 bootloader      untouched
  *
  * nordic-dfu-serial.js's BOOTLOADERS entry is held to boot_partition's
@@ -64,6 +64,12 @@
 		slot1_partition: partition@91000 {
 			label = "image-1";
 			reg = <0x00091000 DT_SIZE_K(388)>;
+		};
+
+		/* CONFIG_APP_BT_PAIRING_STORE. */
+		storage_partition: partition@f2000 {
+			label = "storage";
+			reg = <0x000f2000 DT_SIZE_K(8)>;
 		};
 
 		uf2_boot_partition: partition@f4000 {

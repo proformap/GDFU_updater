@@ -78,13 +78,13 @@ jobs:
           # application holds a 544 KB LittleFS fallback when no RAK15001 is
           # fitted (updater/rak4631_partitions.dtsi). `mcuboot: "false"`
           # publishes the application alone as merged.hex and no OTA zip; low
-          # and slot0 are code_partition, limit is where LittleFS starts.
+          # and slot0 are code_partition, limit is where the pairings start.
           - board: rak4631/nrf52840
             slug: rak4631
             mcuboot: "false"
             low: "0x26000"    # MBR + SoftDevice S140 6.1.1 sit below it
             slot0: "0x26000"
-            limit: "0x6c000"  # lfs_partition (internal LittleFS fallback)
+            limit: "0x6a000"  # storage_partition (paired devices)
           # The XIAO nRF52840 with a Wio-SX1262 on its back: a *variant* of
           # xiao_ble. The slug is not the board name here, which is why the
           # stager reads the target out of <base>-board.txt rather than the
@@ -108,14 +108,14 @@ jobs:
           # (updater/heltec_t096_partitions.dtsi). `mcuboot: "false"` makes
           # the staging step publish the application alone as merged.hex and
           # no OTA zip; low and slot0 are both code_partition, and limit is
-          # where LittleFS starts, so a grown image cannot run over the
-          # packages. A custom board in updater/boards/heltec/.
+          # where the pairings start, so a grown image cannot run over them or
+          # the packages. A custom board in updater/boards/heltec/.
           - board: heltec_t096/nrf52840
             slug: heltec_t096
             mcuboot: "false"
             low: "0x26000"
             slot0: "0x26000"
-            limit: "0x6c000"  # lfs_partition
+            limit: "0x6e000"  # storage_partition (paired devices)
           # Elecrow ThinkNode M1. Elecrow's build of the bootloader, S140
           # 6.1.1, so 0x26000 — with MCUboot, as the Wio Tracker L1: its
           # 2 MB QSPI flash holds the packages, leaving internal flash for
@@ -254,6 +254,14 @@ jobs:
         run: |
           grep -q '^CONFIG_APP_GDFU=y' updater/build/updater/zephyr/.config || {
             echo "::error::CONFIG_APP_GDFU is not set — this board's GDFU transport is missing"
+            exit 1; }
+
+      - name: Only paired devices can use it
+        # Like the checks above: without this the firmware works, and anyone
+        # nearby can use it.
+        run: |
+          grep -q '^CONFIG_APP_BT_PAIRING_STORE=y' updater/build/updater/zephyr/.config || {
+            echo "::error::CONFIG_APP_BT_PAIRING_STORE is not set — anyone nearby could use this updater"
             exit 1; }
 
       - name: Stage release artifacts
