@@ -87,6 +87,10 @@
 
 / {
 	chosen {
+		/* Not the CryptoCell: its driver does not fit beside pairing
+		 * (the .conf file). */
+		zephyr,entropy = &rng;
+
 		/* No MCUboot on this board: the stock Adafruit/RAK UF2
 		 * bootloader starts the application directly at 0x26000. */
 		zephyr,code-partition = &code_partition;
@@ -277,4 +281,14 @@
 		output-high;
 		line-name = "sx1262-power-en";
 	};
+};
+
+/* The board turns both on. The console is on USB (above) and nothing else uses
+ * them; their driver takes flash that pairing needs. */
+&uart0 {
+	status = "disabled";
+};
+
+&uart1 {
+	status = "disabled";
 };

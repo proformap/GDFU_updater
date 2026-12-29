@@ -34,7 +34,8 @@
  * ---- The table ---------------------------------------------------------
  *
  *   0x000000  152K  SoftDevice S140 6.1.1   (MBR + SD, the bootloader's)
- *   0x026000  280K  code_partition          the application
+ *   0x026000  272K  code_partition          the application
+ *   0x06A000    8K  storage_partition       paired devices (NVS)
  *   0x06C000  544K  lfs_partition           internal LittleFS fallback
  *   0x0F4000   48K  the UF2 bootloader      untouched
  *
@@ -55,8 +56,7 @@
  * The RAK4631 board includes `nordic/nrf52840_partition.dtsi`, which is the
  * table for a board whose *only* bootloader is MCUboot at address 0. Every
  * node in it is in the wrong place here, so all four are deleted and
- * replaced. `storage_partition` is dropped: nothing calls settings_*, and
- * BT_SETTINGS is off.
+ * replaced.
  */
 
 /delete-node/ &boot_partition;
@@ -85,7 +85,15 @@
 
 		code_partition: partition@26000 {
 			label = "app";
-			reg = <0x00026000 DT_SIZE_K(280)>;
+			reg = <0x00026000 DT_SIZE_K(272)>;
+		};
+
+		/* Paired devices (CONFIG_APP_BT_PAIRING_STORE). Taken from the
+		 * end of the application, so that lfs_partition does not move:
+		 * moving it formats it. */
+		storage_partition: partition@6a000 {
+			label = "storage";
+			reg = <0x0006a000 DT_SIZE_K(8)>;
 		};
 
 		lfs_partition: partition@6c000 {

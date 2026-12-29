@@ -22,6 +22,10 @@
 
 / {
 	chosen {
+		/* Not the CryptoCell: its driver does not fit beside pairing
+		 * (the .conf file). */
+		zephyr,entropy = &rng;
+
 		zephyr,code-partition = &code_partition;
 		zephyr,display = &mono_tft;
 	};

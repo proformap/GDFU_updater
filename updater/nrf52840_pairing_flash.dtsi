@@ -1,0 +1,30 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Where paired devices are remembered (CONFIG_APP_BT_PAIRING_STORE). NVS needs
+ * two pages in a row and no two are free, so src/split_flash.c shows the two
+ * single ones as one 8 KB flash. The slots stay where they are: the MCUboot on
+ * a board already in use looks for them there, and an update over Bluetooth
+ * does not replace it.
+ *
+ * Only for the application, not part of nrf52840_partitions.dtsi: MCUboot does
+ * not build split_flash.c, and its flash map would ask for it.
+ */
+
+/ {
+	pairing_flash: pairing-flash {
+		compatible = "gdfu,split-flash";
+		pages = <&pairing_page_0 &pairing_page_1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			storage_partition: partition@0 {
+				label = "storage";
+				reg = <0x00000000 DT_SIZE_K(8)>;
+			};
+		};
+	};
+};
