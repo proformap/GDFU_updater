@@ -96,8 +96,8 @@ config APP_BT_PAIRING
 	depends on MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN
 	help
 	  Makes a new random PIN for every pairing and shows it on the display,
-	  or on the USB console if the board has none. On for the ESP32-S3
-	  boards (socs/esp32s3_procpu.conf).
+	  or on the USB console if the board has none. On for every board
+	  (prj.conf).
 
 config APP_BT_PAIRING_USB_PIN
 	def_bool y
@@ -112,7 +112,7 @@ config APP_BT_PAIRING_USB_PIN
 config APP_BT_PAIRING_CONFIRM
 	bool "Compare a code and confirm it on the board instead of typing a PIN"
 	depends on APP_BT_PAIRING && APP_UI
-	default y if SOC_SERIES_ESP32S3
+	default y
 	help
 	  The display and the phone or computer show the same six digits, and
 	  both have to say yes: here a long press of the button, or a press of
@@ -127,13 +127,29 @@ config APP_BT_PAIRING_STORE
 	select NVS
 	select BT_SETTINGS
 	help
-	  Keeps the Bluetooth keys in the storage_partition, which only the
-	  ESP32-S3 boards have so far. Not in /lfs1: clients can read and
-	  delete the files there. The keys are not encrypted, so someone who
-	  has the board and a USB cable can read them.
+	  Keeps the Bluetooth keys in the storage_partition. Not in /lfs1:
+	  clients can read and delete the files there. The keys are not
+	  encrypted, so someone who has the board and a USB cable can read
+	  them.
 
 	  Without it, a restart forgets every device, and each phone or
 	  computer has to forget the updater too before it can pair again.
+
+config APP_SPLIT_FLASH
+	bool
+	default y
+	depends on DT_HAS_GDFU_SPLIT_FLASH_ENABLED && FLASH
+	help
+	  src/split_flash.c, for a `gdfu,split-flash` devicetree node: two
+	  single flash pages shown as one flash, where no two in a row are
+	  free (XIAO nRF52840, Wio Tracker L1).
+
+config APP_SPLIT_FLASH_INIT_PRIORITY
+	int "Init priority of the split flash"
+	default 60
+	depends on APP_SPLIT_FLASH
+	help
+	  After the flash driver's (FLASH_INIT_PRIORITY, 50).
 
 if APP_UI
 

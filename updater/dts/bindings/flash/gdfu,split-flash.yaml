@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Single flash pages from different places, shown as one flash device
+  (src/split_flash.c).
+
+  For storage that needs pages in a row where only single ones are free. Each
+  entry of `pages` is a partition one erase page long. All are on the same
+  flash controller. Put a fixed-partitions node inside this one to use it.
+
+compatible: "gdfu,split-flash"
+
+include: base.yaml
+
+properties:
+  pages:
+    type: phandles
+    required: true
+    description: The partitions, in the order they appear in the device.

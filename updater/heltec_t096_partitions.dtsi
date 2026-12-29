@@ -22,18 +22,18 @@
  * in LittleFS survive an update.
  *
  *   0x000000  152K  SoftDevice S140 6.1.1   (MBR + SD, the bootloader's)
- *   0x026000  280K  code_partition          the application (258,760 B, 90%)
- *   0x06C000  544K  lfs_partition           LittleFS: packages, config, logs
+ *   0x026000  288K  code_partition          the application
+ *   0x06E000    8K  storage_partition       paired devices (NVS)
+ *   0x070000  528K  lfs_partition           LittleFS: packages, config, logs
  *   0x0F4000   48K  the UF2 bootloader      untouched
  *
- * **What 544 KB holds.** 136 blocks of 4 KB. A 450 KB package is ~114 of
+ * **What 528 KB holds.** 132 blocks of 4 KB. A 450 KB package is ~114 of
  * them; littlefs keeps 4 for its superblock and root directory, config.txt
  * one; the logs are cut to 2 x 16 KB on this board (boards/heltec_t096.conf;
- * 3 x 32 KB elsewhere), 8 more. That leaves ~9 blocks free beside the largest
+ * 3 x 32 KB elsewhere), 8 more. That leaves ~5 blocks free beside the largest
  * package seen, and **room for one package at a time**: a second upload
- * needs the first deleted. The application partition has ~21 KB of
- * headroom; an image that outgrows it fails to link, it does not overwrite
- * the filesystem.
+ * needs the first deleted. An image that outgrows code_partition fails to
+ * link, it does not overwrite the pairings or the filesystem.
  *
  * **0x26000 is not ours to choose.** Heltec's bootloader is Adafruit's, built
  * against S140 6.1.1 (MeshCore links this board with nrf52840_s140_v6.ld,
@@ -47,7 +47,9 @@
  * so an image that fits code_partition leaves LittleFS alone either way.
  *
  * Changing code_partition's size moves lfs_partition and formats the
- * filesystem on the next boot (the packages are lost, nothing else).
+ * filesystem on the next boot: the package, the logs and config.txt are lost.
+ * That happened once, for Bluetooth pairing: code_partition was 280K and
+ * lfs_partition was 544K at 0x6C000 before pairing.
  */
 
 /delete-node/ &reserved_partition_0;
@@ -72,12 +74,18 @@
 
 		code_partition: partition@26000 {
 			label = "app";
-			reg = <0x00026000 DT_SIZE_K(280)>;
+			reg = <0x00026000 DT_SIZE_K(288)>;
 		};
 
-		lfs_partition: partition@6c000 {
+		/* Paired devices (CONFIG_APP_BT_PAIRING_STORE). */
+		storage_partition: partition@6e000 {
+			label = "storage";
+			reg = <0x0006e000 DT_SIZE_K(8)>;
+		};
+
+		lfs_partition: partition@70000 {
 			label = "littlefs_storage";
-			reg = <0x0006c000 DT_SIZE_K(544)>;
+			reg = <0x00070000 DT_SIZE_K(528)>;
 		};
 
 		uf2_boot_partition: partition@f4000 {

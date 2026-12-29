@@ -9,7 +9,7 @@
  * or a cancelled window is not shown by this.
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve, join } from "node:path";
 import { PHASE, connectProblem, pinFrom, watchPin } from "../js/lib/pairing.js";
@@ -25,11 +25,31 @@ const all = (p) => [p.title, ...p.lines].join(" ");
 
 /* --- the firmware's settings ---------------------------------------------- */
 {
-  const esp = new Map(readFileSync(join(WEB, "../updater/socs/esp32s3_procpu.conf"), "utf8")
-    .split("\n").filter((l) => l.startsWith("CONFIG_")).map((l) => l.split("=")));
-  t("pairing is on for the ESP32-S3 boards", esp.get("CONFIG_APP_BT_PAIRING") === "y");
-  t("...only with a code: level 4", esp.get("CONFIG_BT_SMP_SC_ONLY") === "y" &&
-    esp.get("CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN") === "y");
+  const UPD = join(WEB, "../updater");
+  const read = (f) => readFileSync(join(UPD, f), "utf8");
+  const prj = new Map(read("prj.conf").split("\n")
+    .filter((l) => l.startsWith("CONFIG_")).map((l) => l.split("=")));
+  t("pairing is on for every board", prj.get("CONFIG_APP_BT_PAIRING") === "y");
+  t("...only with a code: level 4", prj.get("CONFIG_BT_SMP_SC_ONLY") === "y" &&
+    prj.get("CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN") === "y");
+  /* prj.conf comes first, so a later file could turn it off for some boards. */
+  const later = [...readdirSync(join(UPD, "boards")).map((f) => `boards/${f}`),
+                 ...readdirSync(join(UPD, "socs")).map((f) => `socs/${f}`)].filter((f) => f.endsWith(".conf"));
+  const weaker = later.filter((f) =>
+    /^CONFIG_(APP_BT_PAIRING\w*|BT_SMP\w*|BT_BONDABLE|BT_SETTINGS|MCUMGR_TRANSPORT_BT_PERM\w*)=/m.test(read(f)));
+  t("...and no board changes that", later.length >= 12 && weaker.length === 0, weaker.join(" "));
+
+  /* Without a storage_partition a board forgets every device at a restart. */
+  const partitions = (f, seen = new Set()) => {
+    if (seen.has(f)) return "";
+    seen.add(f);
+    const src = read(f);
+    return src + [...src.matchAll(/^#include "([^"]+)"/gm)]
+      .map((m) => partitions(join(dirname(f), m[1]), seen)).join("");
+  };
+  for (const f of readdirSync(join(UPD, "boards")).filter((f) => f.endsWith(".overlay"))) {
+    t(`${f}: has a place for the pairings`, /^\s*storage_partition: partition@/m.test(partitions(`boards/${f}`)));
+  }
 }
 
 /* --- the messages --------------------------------------------------------- */

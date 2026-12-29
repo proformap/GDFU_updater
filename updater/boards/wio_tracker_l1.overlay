@@ -7,6 +7,7 @@
  */
 #include "../common.dtsi"
 #include "../nrf52840_partitions.dtsi"
+#include "../nrf52840_pairing_flash.dtsi"
 
 / {
 	chosen {

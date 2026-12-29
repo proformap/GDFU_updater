@@ -49,6 +49,7 @@ if(CONFIG_APP_UI)
 endif()
 
 target_sources_ifdef(CONFIG_APP_BT_PAIRING app PRIVATE src/pairing.c)
+target_sources_ifdef(CONFIG_APP_SPLIT_FLASH app PRIVATE src/split_flash.c)
 
 # The ESP32-S3 Bluetooth driver (hal_espressif, esp32c3/bt.c) sets up the
 # controller functions for encryption and others only if these names are
