@@ -250,5 +250,18 @@ const jobKey = (yaml, job, key) => {
     !!hb && /^\s+if: always\(\)$/m.test(hb[1]));
 }
 
+/* --- what the workflows may do, and whose code they run ----------------- */
+for (const [name, yaml] of [["build.yml", build], ["web.yml", web]]) {
+  const uses = [...yaml.matchAll(/^\s+(?:- )?uses: (\S+)/gm)].map(m => m[1]);
+  const loose = uses.filter(u => !/@[0-9a-f]{40}$/.test(u));
+  t(`${name} pins every action to a commit`, uses.length > 0 && loose.length === 0, loose.join(" "));
+  t(`${name} can only read unless a job asks for more`,
+    /^permissions:\n  contents: read\n(?!  )/m.test(yaml));
+}
+t("the release job may write the release",
+  /^  release:\n    needs: .+\n    permissions:\n      contents: write$/m.test(build));
+t("the deploy job may publish the page",
+  /^  deploy:\n    needs: test\n    permissions:\n      pages: write\n      id-token: write$/m.test(web));
+
 console.log(bad ? `\n${bad} FAILURES` : "\nall workflow tests passed");
 process.exit(bad ? 1 : 0);

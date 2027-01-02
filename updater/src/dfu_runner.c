@@ -16,6 +16,7 @@
 
 #include "config.h"
 #include "dfu_transport.h"
+#include "firmware_inspect.h"
 #include "firmware_zip.h"
 #include "firmware_map.h"
 #include "dfu_status.h"
@@ -27,12 +28,13 @@
 LOG_MODULE_REGISTER(dfu_runner, LOG_LEVEL_INF);
 
 /*
- * 8192. 4096 was measured overflowing: app_config_load() and firmware_zip
+ * 10240. 4096 was measured overflowing: app_config_load() and firmware_zip
  * reads go through littlefs, which is deep, and a littlefs commit can itself
  * emit a log line. A call graph gives ~5000 B on ARM before the indirect
- * edges it cannot follow.
+ * edges it cannot follow. The package check in open_payload() puts its own
+ * ~1700 B on top of that, hence 2048 more than the 8192 that ran before it.
  */
-#define DFU_STACK_SIZE 8192
+#define DFU_STACK_SIZE 10240
 #define DFU_PATH_MAX   128
 
 /* Directory auto-flash searches for packages. Same mount the config lives on. */
@@ -44,8 +46,12 @@ LOG_MODULE_REGISTER(dfu_runner, LOG_LEVEL_INF);
 #define SCAN_SLICE_BG_MS 500
 
 /*
- * Open a package. Only `.zip` (a legacy nrfutil package) is accepted; the
- * thorough check is firmware_inspect(), which runs when the file arrives.
+ * Open a package. Only `.zip` (a legacy nrfutil package) is accepted, and
+ * only once the whole file has been checked: a target erases its application
+ * at START, so a damaged package has to be refused before that. Checked here
+ * because every run comes through here; the web client's own check covers
+ * neither auto_flash nor a run started on the display.
+ *
  * `path_out` is a copy the caller owns, because `payload.path` outlives the
  * caller's buffer in the auto-flash case.
  */
@@ -61,6 +67,14 @@ static int open_payload(const char *path, struct dfu_payload *out,
 	if (n < 4 || strcasecmp(path + n - 4, ".zip") != 0) {
 		snprintf(err, err_sz, "%s is not a .zip package", path);
 		return -EINVAL;
+	}
+
+	struct fw_inspect check;
+	int rc = firmware_inspect_for_run(path, &check);
+
+	if (rc < 0 || !check.ok) {
+		snprintf(err, err_sz, "%s", check.reason);
+		return rc < 0 ? rc : -EBADMSG;
 	}
 	return firmware_zip_open(path, &out->zip, err, err_sz);
 }

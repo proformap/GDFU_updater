@@ -1240,16 +1240,18 @@ export class SmpClient extends EventTarget {
        * Long timeout: the last few writes may still be draining.
        */
       const done = await this.streamCtrlCmd(new Uint8Array([STREAM_OP.FINISH]), 30000);
-      if (done[0] !== STREAM_OP.DONE || done[1] !== 0) {
-        throw new Error(`stream FINISH failed (op=0x${done[0].toString(16)} rc=${done[1]})`);
-      }
-      const written = new DataView(done.buffer, done.byteOffset).getUint32(2, true);
-      if (written !== buf.length) {
+      const written = done[0] === STREAM_OP.DONE
+        ? new DataView(done.buffer, done.byteOffset).getUint32(2, true) : null;
+      if (written !== null && written !== buf.length) {
         /* A short write means the file on flash is truncated — that is
          * data loss, not a warning. Surface it as a failure so callers
-         * don't report success for a corrupt file.
+         * don't report success for a corrupt file. Asked before `rc`, which
+         * newer firmware sets as well, having deleted the file.
          */
         throw new Error(`short write: server stored ${written} of ${buf.length} B (lost fragment)`);
+      }
+      if (written === null || done[1] !== 0) {
+        throw new Error(`stream FINISH failed (op=0x${done[0].toString(16)} rc=${done[1]})`);
       }
       return written;
     } catch (e) {

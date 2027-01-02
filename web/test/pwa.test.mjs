@@ -132,6 +132,26 @@ t("index.html links the manifest", /<link rel="manifest" href="manifest\.webmani
     `${desc} vs ${manifest.description}`);
 }
 
+/* --- Content Security Policy ---------------------------------------------
+ *
+ * A wrong hash is silent in every other test: jsdom ignores the policy, and
+ * the browser only logs that it did not run the script. */
+const { createHash: sha } = await import("node:crypto");
+const checkPolicy = (what, html) => {
+  const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1] ?? "";
+  t(`${what} allows nothing by default`, /^default-src 'none';/.test(csp));
+  t(`${what} can only connect to its own origin`, /connect-src 'self'(;|$)/.test(csp));
+  t(`${what} does not allow inline code in general`, !/unsafe-inline/.test(csp));
+  for (const [tag, rule] of [["script", "script-src"], ["style", "style-src"]]) {
+    const allowed = csp.match(new RegExp(`${rule} ([^;]+)`))?.[1] ?? "";
+    for (const m of html.matchAll(new RegExp(`<${tag}>([^]*?)</${tag}>`, "g"))) {
+      const want = `'sha256-${sha("sha256").update(m[1]).digest("base64")}'`;
+      t(`${what}: an inline ${tag} is allowed by its hash`, allowed.includes(want), want);
+    }
+  }
+};
+checkPolicy("index.html", index);
+
 /* --- the single-file build must not reference siblings ----------------- */
 let single = null;
 try { single = readFileSync(join(WEB, "dist", "updater.html"), "utf8"); } catch { /* optional */ }
@@ -144,6 +164,7 @@ if (single === null) {
    * "manifest"]') is bundled into the page and would match a looser test. */
   t("single-file build drops the manifest link", !/<link rel="manifest"/.test(single));
   t("single-file build drops the icon links",    !/<link rel="(apple-touch-)?icon"/.test(single));
+  checkPolicy("single-file build", single);
   t("single-file build has no sibling refs",
     !/(href|src)="(?!data:|#)[^"]*\.(css|js|png|webmanifest)"/.test(single));
 }

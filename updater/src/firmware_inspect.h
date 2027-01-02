@@ -70,9 +70,14 @@ struct fw_inspect {
  * file could be examined at all, negative errno when it could not be opened.
  *
  * Reads the whole file to checksum it, so this is O(size) in flash reads:
- * about a second per 500 KB. Call it once, when a file arrives.
+ * about a second per 500 KB. Refused while a DFU runs.
  */
 int firmware_inspect(const char *path, struct fw_inspect *out);
+
+/* The same check for the DFU runner, which makes it before a target is
+ * erased. It uses firmware_zip.c's single archive handle, so call it only
+ * from the runner's thread and with no package open. */
+int firmware_inspect_for_run(const char *path, struct fw_inspect *out);
 
 /* Bitmask of enum fw_transport_id this build actually carries, taken from the
  * transport table rather than from a list kept here. */

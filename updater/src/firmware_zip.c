@@ -117,6 +117,9 @@ int firmware_zip_next(struct fs_file_t *f, uint32_t cursor,
 	out->data_offset = cursor + 30 + namelen + extralen;
 	out->size        = usize;
 	out->comp_size   = csize;
+	/* A size that wraps would send the walk back to an entry it has already
+	 * read, and round again for ever. */
+	if (csize > UINT32_MAX - out->data_offset) return -EINVAL;
 	*next_cursor     = out->data_offset + csize;
 	return 0;
 }
@@ -240,7 +243,7 @@ static uint8_t detect_section(const char *buf, size_t buf_len,
 		const char *p = find_quoted_key(buf, buf_len, sections[i].name);
 		if (!p) continue;
 		p = skip_ws_colon(p, buf + buf_len);
-		if (!p || *p != '{') continue;
+		if (!p || p >= buf + buf_len || *p != '{') continue;
 
 		/* Scope subsequent key lookups to this section's braces. */
 		int depth = 1;

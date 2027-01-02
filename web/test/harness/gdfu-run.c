@@ -17,6 +17,7 @@
 #include "dfu_runner.h"
 #include "dfu_status.h"
 #include "dfu_transport.h"
+#include "firmware_inspect.h"
 #include "firmware_map.h"
 #include "gdfu.h"
 #include "gdfu_keys.h"
@@ -247,6 +248,16 @@ void run_seal_wipe(struct gdfu_seal_keys *k)
 
 /* ---- the rest of the board ------------------------------------------------- */
 static uint8_t image_byte(uint32_t i) { return (uint8_t)(i * 7 + (i >> 8) * 13 + 5); }
+/* With REAL_PACKAGE the package comes from a file, through firmware_zip.c and
+ * firmware_inspect.c (package-check.test.mjs). */
+#ifndef REAL_PACKAGE
+int firmware_inspect_for_run(const char *p, struct fw_inspect *out)
+{
+	(void)p;
+	memset(out, 0, sizeof(*out));
+	out->ok = true;
+	return 0;
+}
 int firmware_zip_open(const char *p, struct firmware_bundle *b, char *e, size_t n)
 {
 	(void)p; (void)e; (void)n;
@@ -263,6 +274,7 @@ int firmware_zip_read(const struct zip_entry *e, uint32_t off, void *buf, uint32
 	return (int)len;
 }
 void firmware_zip_close(void) {}
+#endif
 bool firmware_map_name_matches(const char *a, const char *b) { (void)a; (void)b; return true; }
 int firmware_map_resolve(const char *a, const char *b, const char *c, char *d, size_t e, char *f, size_t g)
 { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return -1; }
@@ -326,7 +338,7 @@ int main(int argc, char **argv)
 	s_cfg.gdfu_tx_power = 14;
 	gdfu_pin_format(pin, sizeof(pin), node_id());
 
-	int rc = dfu_runner_start("/lfs1/x.zip", pin, o.with_key, o.detailed);
+	int rc = dfu_runner_start(getenv("PACKAGE") ? getenv("PACKAGE") : "/lfs1/x.zip", pin, o.with_key, o.detailed);
 	uint32_t len;
 	const uint8_t *img = node_image(&len);
 	int same = len == (uint32_t)o.size, clean = 1, places = 0;

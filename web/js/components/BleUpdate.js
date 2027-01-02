@@ -1,5 +1,6 @@
 import { ref, computed, watch } from "../vue.js";
 import { smp, connected, log as appLog, deviceBoard, nodeBusy, NODE_BUSY, imageUploading, displayState } from "../store.js";
+import { fetchChecked } from "../flash-run.js";
 import { fmtSize } from "../lib/format.js";
 import {
   loadIndex, entryForBoard, entriesWithDfu, assetUrl,
@@ -275,9 +276,8 @@ export default {
               `${boardMismatch.value.have} — it would install and then fail to boot`);
           }
           const url = assetUrl(newest.value, newest.value.dfu);
-          const res = await fetch(url, { cache: "no-cache" });
-          if (!res.ok) throw new Error(`could not fetch ${url}: HTTP ${res.status}`);
-          await apply(new Uint8Array(await res.arrayBuffer()), newest.value.dfu);
+          const buf = await fetchChecked(url, newest.value.dfuSha256, appLog);
+          await apply(new Uint8Array(buf), newest.value.dfu);
         });
       } catch { /* reported */ }
       finally { imageUploading.value = false; }

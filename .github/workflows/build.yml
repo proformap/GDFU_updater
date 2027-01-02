@@ -1,7 +1,12 @@
 name: Build & Release
 
+# The jobs that build run other people's code, so they can only read. The
+# release job asks for more.
 permissions:
-  contents: write
+  contents: read
+
+# Actions and tools are pinned to the versions the v1.6 release was built
+# with. A tag can be moved to other code; a commit cannot.
 
 # One firmware build at a time, keyed on the ref. Publishing a release from
 # the UI creates the tag, which fires this workflow's `push: tags` as well as
@@ -145,10 +150,10 @@ jobs:
       # Must track `revision:` in updater/west.yml — the toolchain image and
       # the SDK it builds are versioned together. The step below fails the
       # job if the two drift apart.
-      image: ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.0
+      image: ghcr.io/nrfconnect/sdk-nrf-toolchain:v3.4.0@sha256:f1dca44678dae83e37404e33f369786f5b2ffe2ed497eec1815f66c3a868bace
     steps:
       - name: Checkout application
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         # Default checkout goes to $GITHUB_WORKSPACE — that's the workspace
         # root layout the local dev flow uses too. `updater/` inside it is
         # the manifest project.
@@ -371,7 +376,7 @@ jobs:
           EOF
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           # Unique per board: upload-artifact refuses a name that already
           # exists, so a shared one fails the second matrix job to finish.
@@ -459,10 +464,10 @@ jobs:
           - board: thinknode_m5/esp32s3/procpu
             slug: thinknode_m5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
 
       - name: Install the Zephyr SDK and toolchain
-        uses: zephyrproject-rtos/action-zephyr-setup@v1
+        uses: zephyrproject-rtos/action-zephyr-setup@0730177bc65c3964b56af3574230381f6a783a40  # v1
         with:
           app-path: updater
           # Must track the Zephyr SDK the NCS pin in updater/west.yml wants.
@@ -485,7 +490,7 @@ jobs:
         # `esptool` from PATH in a post-build step, and a version that is
         # merely present is not enough: 4.x rejects 5.x's hyphenated options
         # and fails after both images have linked. build.sh checks the same.
-        run: pipx install 'esptool>=5.0.2' || pip install --user 'esptool>=5.0.2'
+        run: pipx install 'esptool==5.7.0' || pip install --user 'esptool==5.7.0'
 
       - name: Build firmware
         run: west build -b ${{ matrix.board }} updater --build-dir updater/build
@@ -568,7 +573,7 @@ jobs:
           EOF
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: firmware-${{ matrix.slug }}
           path: out/*
@@ -582,6 +587,8 @@ jobs:
   # while a board is still compiling.
   release:
     needs: [build, build-esp32]
+    permissions:
+      contents: write
     # `!cancelled()` rather than the default "all needs succeeded".
     #
     # The matrix already says a board's failure must not cancel the others,
@@ -594,7 +601,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Collect every board's artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0  # v5
         with:
           pattern: firmware-*
           merge-multiple: true
@@ -648,7 +655,7 @@ jobs:
           echo "draft=${state}" >> "$GITHUB_OUTPUT"
 
       - name: Attach artifacts to the release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5  # v3
         with:
           name: ${{ github.ref_name }}
           draft: ${{ steps.relstate.outputs.draft }}
