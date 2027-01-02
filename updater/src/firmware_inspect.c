@@ -253,8 +253,8 @@ static void inspect_zip(struct fs_file_t *f, const char *path,
 	 * resolution — the point of validating is to agree with the thing that
 	 * will actually read the file.
 	 *
-	 * It uses the module's single archive handle, which is why the caller
-	 * refuses to run while a DFU does. */
+	 * It uses the module's single archive handle, which is why
+	 * firmware_inspect() refuses to run while a DFU does. */
 	struct firmware_bundle bundle;
 	char err[64];
 	int rc = firmware_zip_open(path, &bundle, err, sizeof(err));
@@ -296,7 +296,7 @@ static void inspect_zip(struct fs_file_t *f, const char *path,
 
 /* ---- entry point ------------------------------------------------------- */
 
-int firmware_inspect(const char *path, struct fw_inspect *out)
+int firmware_inspect_for_run(const char *path, struct fw_inspect *out)
 {
 	struct fs_file_t f;
 	struct fs_dirent st;
@@ -308,16 +308,6 @@ int firmware_inspect(const char *path, struct fw_inspect *out)
 	if (!firmware_name_acceptable(path, &why)) {
 		snprintf(out->reason, sizeof(out->reason), "%s", why);
 		return 0;
-	}
-
-	/* inspect_zip() borrows firmware_zip.c's single archive handle for the
-	 * manifest half, and that handle belongs to a running transfer. Refuse
-	 * rather than reposition it: a DFU that fails because something asked
-	 * an unrelated question is a bug with no visible cause. */
-	if (dfu_runner_busy()) {
-		snprintf(out->reason, sizeof(out->reason),
-			 "a DFU is running — ask again when it finishes");
-		return -EBUSY;
 	}
 
 	int rc = fs_stat(path, &st);
@@ -355,4 +345,20 @@ int firmware_inspect(const char *path, struct fw_inspect *out)
 	LOG_INF("inspect %s: kind=%u ok=%d flashable=%d%s%s", path, out->kind,
 		out->ok, out->flashable, out->reason[0] ? " — " : "", out->reason);
 	return 0;
+}
+
+int firmware_inspect(const char *path, struct fw_inspect *out)
+{
+	/* inspect_zip() borrows firmware_zip.c's single archive handle for the
+	 * manifest half, and that handle belongs to a running transfer. Refuse
+	 * rather than reposition it: a DFU that fails because something asked
+	 * an unrelated question is a bug with no visible cause. */
+	if (dfu_runner_busy()) {
+		memset(out, 0, sizeof(*out));
+		out->kind = FW_KIND_UNKNOWN;
+		snprintf(out->reason, sizeof(out->reason),
+			 "a DFU is running — ask again when it finishes");
+		return -EBUSY;
+	}
+	return firmware_inspect_for_run(path, out);
 }

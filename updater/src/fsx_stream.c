@@ -317,6 +317,16 @@ static ssize_t on_ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *at
 		char path_copy[FSX_STREAM_PATH_MAX + 1];
 		strncpy(path_copy, s_sess.path, sizeof(path_copy) - 1);
 		path_copy[sizeof(path_copy) - 1] = '\0';
+		/* Bytes went missing on the way, so what is stored is not the
+		 * file that was announced. Keeping it would leave a package for
+		 * auto_flash to pick up. */
+		if (written != s_sess.expected) {
+			LOG_ERR("stream finish: %s has %u of %u B — discarding",
+				path_copy, written, s_sess.expected);
+			session_close(RC_WRITE_FAILED);   /* unlinks */
+			reply_done(conn, RC_WRITE_FAILED, written);
+			break;
+		}
 		session_close(RC_OK);
 		reply_done(conn, RC_OK, written);
 		LOG_INF("stream finish: %s (%u B)", path_copy, written);
@@ -328,7 +338,7 @@ static ssize_t on_ctrl_write(struct bt_conn *conn, const struct bt_gatt_attr *at
 	}
 	case OP_ABORT:
 		LOG_INF("stream abort");
-		session_close(RC_OK);   /* RC_OK avoids the auto-unlink */
+		session_close(RC_WRITE_FAILED);   /* unlinks the partial file */
 		break;
 	default:
 		reply_error(conn, RC_INVALID);
