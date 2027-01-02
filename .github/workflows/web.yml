@@ -39,8 +39,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # **Only a run that can deploy may hold the `pages` group.**
 #
@@ -81,8 +79,8 @@ jobs:
       # workflow_run and workflow_dispatch both give a branch ref, so plain
       # checkout is correct: the app always tracks the default branch, and
       # only the *firmware asset* comes from the release.
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
         with:
           node-version: '22'
 
@@ -93,7 +91,7 @@ jobs:
       # not a syntax error — reported "ok" in CI while never running: the
       # install used to live in the Render tests step, twenty steps later.
       - name: Install jsdom
-        run: npm install --no-save jsdom
+        run: npm install --no-save jsdom@31.3.0
 
       - name: Schema tests (no dependencies)
         run: node web/test/config-file.test.mjs
@@ -200,6 +198,11 @@ jobs:
       - name: GDFU sealed update tests
         run: node web/test/gdfu-sealed-run.test.mjs
 
+      # A damaged package is refused before the node erases anything.
+      # Compiles the real runner, package reader and inspector.
+      - name: Package check tests
+        run: node web/test/package-check.test.mjs
+
       # The other half of the sealing: the node key in the browser. Checked
       # against the same vectors as the firmware.
       - name: Node key checks
@@ -270,7 +273,7 @@ jobs:
           node web/test/pairing.test.mjs
 
       - name: Upload single-file build
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: updater-single-file
           path: web/dist/updater.html
@@ -436,13 +439,16 @@ jobs:
           echo "staged ${staged} board(s)"
           find _site/firmware -type f | sort
 
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5
         if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || github.event_name == 'workflow_dispatch'
         with:
           path: _site
 
   deploy:
     needs: test
+    permissions:
+      pages: write
+      id-token: write
     # Only after a successful firmware build, or by hand. Never on a push:
     # pushes run the tests and stop.
     if: (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || github.event_name == 'workflow_dispatch'
@@ -452,4 +458,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5
